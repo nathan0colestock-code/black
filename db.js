@@ -280,30 +280,34 @@ function clearChunks(fileId) {
 
 function semanticSearch(queryEmbeddingValues, k = 20) {
   const blob = serialize_float32(queryEmbeddingValues);
+  // vec0 KNN requires `k = ?` as an explicit WHERE-side constraint, NOT a
+  // trailing LIMIT — the optimizer uses k to bound the nearest-neighbor
+  // scan itself. ORDER BY / LIMIT alone returns the "A LIMIT or 'k = ?'
+  // constraint is required" error.
   return db.prepare(`
     SELECT v.chunk_id, v.distance, c.content, c.file_id,
            f.name, f.drive_path, f.web_view_link, f.mime_type
     FROM vec_chunks v
     JOIN chunks c ON c.id = v.chunk_id
     JOIN files f ON f.id = c.file_id
-    WHERE v.embedding MATCH ?
+    WHERE v.embedding MATCH ? AND k = ?
     ORDER BY v.distance
-    LIMIT ?
   `).all(blob, k);
 }
 
 function similarFiles(queryEmbeddingValues, excludeFileId, k = 3) {
   const blob = serialize_float32(queryEmbeddingValues);
+  // Over-fetch (k * 5) before filtering out the excluded file, then dedupe
+  // client-side to return unique file_ids. vec0 needs k in the WHERE clause.
   const rows = db.prepare(`
-    SELECT DISTINCT c.file_id, v.distance, f.name, f.drive_path
+    SELECT c.file_id, v.distance, f.name, f.drive_path
     FROM vec_chunks v
     JOIN chunks c ON c.id = v.chunk_id
     JOIN files f ON f.id = c.file_id
-    WHERE v.embedding MATCH ?
-    AND c.file_id != ?
+    WHERE v.embedding MATCH ? AND k = ?
+      AND c.file_id != ?
     ORDER BY v.distance
-    LIMIT ?
-  `).all(blob, excludeFileId, k * 5);
+  `).all(blob, k * 5, excludeFileId);
   const seen = new Set();
   const result = [];
   for (const row of rows) {
