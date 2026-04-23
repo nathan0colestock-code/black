@@ -12,6 +12,7 @@ const ingest = require('./ingest');
 const gloss = require('./gloss');
 const comms = require('./comms');
 const recommendations = require('./recommendations');
+const scribe = require('./scribe');
 
 let packageVersion = '0.0.0';
 try {
@@ -362,6 +363,61 @@ app.post('/api/suggestions/:id/refine', async (req, res) => {
     res.json({ ok: true, suggestion: db.getSuggestionWithFile(id) });
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Open in Scribe ────────────────────────────────────────────────────────────
+//
+// Creates a new Scribe document seeded with this file's extracted content
+// and returns the scribe_url so the caller can open it in a new tab.
+// Body: ignored. Auth: inherits the normal /api/* gate (cookie OR API key).
+
+const SCRIBE_SEED_MAX_CHARS = 8000;
+
+app.post('/api/files/:id/open-in-scribe', async (req, res) => {
+  const file = db.getFile(req.params.id);
+  if (!file) return res.status(404).json({ error: 'file not found' });
+  if (!process.env.SCRIBE_URL || !process.env.SCRIBE_API_KEY) {
+    return res.status(503).json({ error: 'scribe integration not configured' });
+  }
+
+  // Prefer the AI-generated summary (if this file has been classified) as
+  // the description — it's a human-readable one-liner. Fall back to empty
+  // string so scribe's server uses its own default.
+  const suggestion = safeVal(() => db.getSuggestionByFileId(file.id), null);
+  const description = suggestion?.summary || '';
+  const main_point  = '';
+
+  // Seed body is the extracted plaintext, trimmed to SCRIBE_SEED_MAX_CHARS.
+  // Files that haven't been through extract yet get an empty seed — scribe
+  // still creates the document, just without pre-filled text.
+  const seed = (file.content || '').slice(0, SCRIBE_SEED_MAX_CHARS);
+
+  const source = {
+    kind: 'black',
+    file_id: file.id,
+    drive_path: file.drive_path || null,
+    web_view_link: file.web_view_link || null,
+    mime_type: file.mime_type || null,
+  };
+
+  try {
+    const r = await scribe.createDocument({
+      title: file.name || 'Untitled',
+      description,
+      main_point,
+      seed_body: seed,
+      source,
+    });
+    const docId = r?.document?.id;
+    if (!docId) throw new Error('scribe returned no document id');
+    res.json({
+      ok: true,
+      scribe_url: scribe.documentUrl(docId),
+      document_id: docId,
+    });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
   }
 });
 

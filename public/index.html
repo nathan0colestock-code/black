@@ -508,11 +508,21 @@ button { font-family: inherit; font-size: inherit; color: inherit; }
 }
 .result-card:hover { border-color: var(--border-2); background: var(--surface-2); }
 .result-header { display: flex; align-items: center; gap: 10px; }
+.result-name-link { text-decoration: none; flex: 1; }
+.result-name-link:hover .result-name { color: var(--accent); }
 .result-name { font-weight: 500; flex: 1; color: var(--text); font-size: .92rem; }
 .result-score { font-size: .74rem; color: var(--accent); font-variant-numeric: tabular-nums; }
 .result-path { font-size: .78rem; color: var(--muted); }
 .result-excerpt { font-size: .82rem; color: var(--text-2); line-height: 1.55;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.result-actions { display: flex; gap: 8px; margin-top: 4px; }
+.open-in-scribe-btn {
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  color: var(--text-2); padding: 5px 10px; border-radius: var(--radius-sm);
+  font-size: .76rem; cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+}
+.open-in-scribe-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--accent); border-color: var(--accent); }
+.open-in-scribe-btn:disabled { opacity: .6; cursor: wait; }
 #search-empty { color: var(--muted); text-align: center; padding: 40px 0; }
 
 /* ── Help overlay ────────────────────────────────────────────────────────── */
@@ -1246,15 +1256,54 @@ async function doSearch(q) {
     return;
   }
   container.innerHTML = data.results.map(r => `
-    <a class="result-card" href="${esc(r.web_view_link || '#')}" target="_blank" rel="noopener">
+    <div class="result-card" data-file-id="${esc(r.file_id)}">
       <div class="result-header">
-        <span class="result-name">${esc(r.name)}</span>
+        <a class="result-name-link" href="${esc(r.web_view_link || '#')}" target="_blank" rel="noopener">
+          <span class="result-name">${esc(r.name)}</span>
+        </a>
         <span class="result-score">${Math.round((1 - (r.distance || 0)) * 100)}% match</span>
       </div>
       <div class="result-path">${esc(r.drive_path || '(root)')}</div>
       <div class="result-excerpt">${esc(r.content || '')}</div>
-    </a>
+      <div class="result-actions">
+        <button class="open-in-scribe-btn" data-file-id="${esc(r.file_id)}" title="Create a new Scribe document seeded with this file's content">
+          ↗ Open in Scribe
+        </button>
+      </div>
+    </div>
   `).join('');
+  container.querySelectorAll('.open-in-scribe-btn').forEach(btn => {
+    btn.addEventListener('click', onOpenInScribe);
+  });
+}
+
+async function onOpenInScribe(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const btn = e.currentTarget;
+  const fileId = btn.dataset.fileId;
+  if (!fileId || btn.disabled) return;
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Opening…';
+  try {
+    const r = await api(`/api/files/${encodeURIComponent(fileId)}/open-in-scribe`, { method: 'POST' });
+    if (r && r.scribe_url) {
+      window.open(r.scribe_url, '_blank', 'noopener');
+      btn.textContent = '✓ Opened in Scribe';
+    } else {
+      btn.textContent = 'Failed';
+      if (r && r.error) showFeedback(`Scribe hand-off failed: ${r.error}`);
+    }
+  } catch (err) {
+    btn.textContent = 'Failed';
+    showFeedback(`Scribe hand-off failed: ${err.message || err}`);
+  } finally {
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }, 2500);
+  }
 }
 
 // ── View switching ────────────────────────────────────────────────────────────
