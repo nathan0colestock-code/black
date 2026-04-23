@@ -389,6 +389,37 @@ app.get('/api/suggestions/:id/similar', async (req, res) => {
   }
 });
 
+// ── Re-embed stale chunks ─────────────────────────────────────────────────────
+// When ai.EMBED_MODEL changes, existing chunk vectors become incomparable to
+// new query vectors. Manual trigger (never auto-runs) so the user controls
+// API spend. Body: { limit?: 100, dry_run?: false }.
+app.post('/api/files/reembed-stale', async (req, res) => {
+  const limit = Math.max(1, Math.min(parseInt(req.body?.limit, 10) || 100, 1000));
+  const dryRun = !!req.body?.dry_run;
+  const currentModel = ai.EMBED_MODEL;
+  try {
+    const scanned = db.countStaleChunks(currentModel);
+    if (dryRun) {
+      return res.json({ scanned, stale: scanned, reembedded: 0, remaining: scanned, dry_run: true, current_model: currentModel });
+    }
+    const batch = db.listStaleChunks(currentModel, limit);
+    let reembedded = 0;
+    const errors = [];
+    for (const chunk of batch) {
+      try { await ai.reembedChunk(db, chunk); reembedded++; }
+      catch (e) { errors.push({ id: chunk.id, error: e.message }); }
+    }
+    const remaining = db.countStaleChunks(currentModel);
+    res.json({
+      scanned, stale: scanned, reembedded,
+      remaining, current_model: currentModel,
+      errors: errors.slice(0, 10),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ── Start ─────────────────────────────────────────────────────────────────────
 
 if (require.main === module) {

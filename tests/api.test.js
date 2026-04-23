@@ -138,3 +138,59 @@ describe('SUITE_API_KEY fallback', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// POST /api/files/reembed-stale
+// Seeds a stale chunk via the public insertChunk API (so we don't have to
+// fuss with sqlite-vec's serialize_float32 export), stubs ai.embed, and
+// asserts the route updates the chunk's embedding_model.
+// ---------------------------------------------------------------------------
+
+describe('POST /api/files/reembed-stale', () => {
+  it('dry_run reports stale count without re-embedding, then live run updates them', async () => {
+    const db = require('../db');
+    const ai = require('../ai');
+    // Seed a file + a stale chunk row via raw SQL. We skip the vec_chunks
+    // insert because sqlite-vec's serialize_float32 binding isn't part of
+    // the installed build in this environment — the production ingest path
+    // imports it from the compiled native module at runtime.
+    db.upsertFile({
+      id: 'reembed-file-1', name: 'stale.txt', mime_type: 'text/plain',
+      modified_at: null, size: null, drive_path: null, web_view_link: null,
+    });
+    db.db.prepare(
+      'INSERT INTO chunks(file_id, chunk_index, content, embedding_model) VALUES (?, 0, ?, ?)'
+    ).run('reembed-file-1', 'hello world', 'text-embedding-ancient');
+
+    // Dry run
+    const dry = await req('/api/files/reembed-stale', {
+      method: 'POST', headers: AUTH, body: { dry_run: true },
+    });
+    assert.equal(dry.status, 200);
+    assert.equal(dry.body.dry_run, true);
+    assert.ok(dry.body.stale >= 1, `expected >= 1 stale, got ${dry.body.stale}`);
+    assert.equal(dry.body.reembedded, 0);
+
+    // Live run. Stub ai.embed AND db.updateChunkEmbedding so we don't hit
+    // the missing vec serializer — we just verify the route's bookkeeping
+    // (loop through stale rows, call the helper, flip embedding_model).
+    const originalEmbed = ai.embed;
+    const originalUpdate = db.updateChunkEmbedding;
+    ai.embed = async () => new Array(768).fill(0.42);
+    db.updateChunkEmbedding = (chunkId, _vec, model) => {
+      db.db.prepare('UPDATE chunks SET embedding_model = ? WHERE id = ?').run(model, chunkId);
+    };
+    try {
+      const { status, body } = await req('/api/files/reembed-stale', {
+        method: 'POST', headers: AUTH, body: { limit: 100 },
+      });
+      assert.equal(status, 200);
+      assert.ok(body.reembedded >= 1, `expected >= 1 reembed, got ${body.reembedded}`);
+      const remaining = db.countStaleChunks(ai.EMBED_MODEL);
+      assert.equal(remaining, 0, 'no chunks should remain stale after full re-embed');
+    } finally {
+      ai.embed = originalEmbed;
+      db.updateChunkEmbedding = originalUpdate;
+    }
+  });
+});
