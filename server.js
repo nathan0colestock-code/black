@@ -127,6 +127,38 @@ app.use(requireAuth);
 
 app.use(express.static(path.join(__dirname, 'public')));
 
+// ── Login rate limit ──────────────────────────────────────────────────────────
+// In-memory sliding window; 5 attempts / 15 minutes per IP. No persistence —
+// a machine restart wipes the counter, which is acceptable for a single-user
+// app. Matches the pattern in comms/server.js.
+const LOGIN_RATE = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX = 5;
+function loginRateLimit(req, res, next) {
+  const key = req.ip || 'unknown';
+  const now = Date.now();
+  const rec = LOGIN_RATE.get(key);
+  if (rec && now - rec.firstAttemptAt > LOGIN_WINDOW_MS) LOGIN_RATE.delete(key);
+  const cur = LOGIN_RATE.get(key);
+  if (cur && cur.count >= LOGIN_MAX) {
+    const retry = Math.ceil((cur.firstAttemptAt + LOGIN_WINDOW_MS - now) / 1000);
+    res.set('Retry-After', String(Math.max(retry, 1)));
+    return res.status(429).json({ error: 'too many attempts' });
+  }
+  if (LOGIN_RATE.size > 1000) {
+    for (const [k, v] of LOGIN_RATE) {
+      if (now - v.firstAttemptAt > LOGIN_WINDOW_MS) LOGIN_RATE.delete(k);
+    }
+  }
+  next();
+}
+function recordLoginAttempt(req) {
+  const key = req.ip || 'unknown';
+  const cur = LOGIN_RATE.get(key);
+  if (cur) cur.count++;
+  else LOGIN_RATE.set(key, { count: 1, firstAttemptAt: Date.now() });
+}
+
 app.get('/login', (req, res) => {
   res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -152,12 +184,15 @@ button{background:#9b7fe8;color:#0a0a0a;border:none;padding:10px;border-radius:6
 </body></html>`);
 });
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', loginRateLimit, (req, res) => {
   const pw = typeof req.body?.password === 'string' ? req.body.password : '';
   const a = Buffer.from(pw);
   const b = Buffer.from(AUTH_PASSWORD || '');
   const ok = AUTH_ENABLED && a.length === b.length && crypto.timingSafeEqual(a, b);
-  if (!ok) return res.redirect('/login?err=1');
+  if (!ok) {
+    recordLoginAttempt(req);
+    return res.redirect('/login?err=1');
+  }
   const token = makeToken();
   const secure = IS_PROD ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly${secure}; SameSite=Lax; Path=/`);
