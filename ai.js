@@ -121,4 +121,15 @@ async function reclassify(file, refinementNotes) {
   return parsed;
 }
 
-module.exports = { embed, embedChunks, chunkText, classify, reclassify };
+// reembedChunk: refresh a single chunk row's vector with the current model.
+// Calls through module.exports.embed so tests can stub it.
+async function reembedChunk(db, chunk) {
+  const vec = await module.exports.embed(chunk.content || '');
+  db.updateChunkEmbedding(chunk.id, vec, module.exports.EMBED_MODEL);
+  return { id: chunk.id, previous_model: chunk.embedding_model, new_model: module.exports.EMBED_MODEL };
+}
+
+module.exports = {
+  embed, embedChunks, chunkText, classify, reclassify,
+  EMBED_MODEL, reembedChunk,
+};
