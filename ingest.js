@@ -94,8 +94,14 @@ function getExt(name) {
   return dot >= 0 ? lower.slice(dot + 1) : '';
 }
 
-function isProcessable(mime, name) {
+function isProcessable(mime, name, excludeConfig = null) {
   if (!mime) return false;
+  // User-configured exclusions take priority over the hardcoded allowlists.
+  if (excludeConfig) {
+    if (excludeConfig.excluded_mime_types?.includes(mime)) return false;
+    const ext = getExt(name);
+    if (ext && excludeConfig.excluded_extensions?.includes(ext)) return false;
+  }
   if (GOOGLE_NATIVE_MIMES.has(mime)) return true;
   if (!WRITING_MIMES.has(mime)) return false;
   // Even allowed MIME types get blocked if the extension is clearly code.
@@ -121,12 +127,13 @@ function charsFromSize(sizeBytes, mime) {
 
 function estimate() {
   const rows = db.getUnindexedByMime();
+  const excludeConfig = db.getIngestConfig();
   let processable = 0, skipped = 0;
   let totalEmbedCost = 0, totalClassifyIn = 0, totalClassifyOut = 0;
   const breakdown = [];
 
   for (const row of rows) {
-    if (!isProcessable(row.mime_type)) {
+    if (!isProcessable(row.mime_type, null, excludeConfig)) {
       skipped += row.count;
       continue;
     }
@@ -248,11 +255,11 @@ async function crawl(folderIds = null) {
 
 // ── Phase 2: process (extract + embed + classify) ─────────────────────────────
 
-async function extractOne(file) {
+async function extractOne(file, excludeConfig = null) {
   const { id, mime_type, name } = file;
 
   // Skip non-writing files early — don't even hit the Drive API.
-  if (!isProcessable(mime_type, name)) {
+  if (!isProcessable(mime_type, name, excludeConfig)) {
     db.setFileContent(id, null, 'skipped');
     return 'skipped';
   }
@@ -283,6 +290,7 @@ async function extractOne(file) {
 
 async function extract() {
   broadcast('phase', { phase: 'extract', message: 'Extracting text from files…' });
+  const excludeConfig = db.getIngestConfig();
   let done = 0;
   while (true) {
     if (cancelRequested) break;
@@ -290,7 +298,7 @@ async function extract() {
     if (batch.length === 0) break;
     for (const file of batch) {
       if (cancelRequested) break;
-      try { await extractOne(file); }
+      try { await extractOne(file, excludeConfig); }
       catch { db.setFileContent(file.id, null, 'failed'); }
       done++;
       if (done % 10 === 0) {
@@ -438,5 +446,5 @@ function getPhase() { return runningPhase; }
 
 module.exports = {
   runCrawl, runProcess, cancel, isRunning, getPhase, addListener,
-  estimate, getActualCost,
+  estimate, getActualCost, isProcessable,
 };

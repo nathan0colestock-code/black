@@ -445,6 +445,18 @@ function getSyncStats() {
   };
 }
 
+// ── Ingest exclusion config ───────────────────────────────────────────────────
+
+function getIngestConfig() {
+  const v = getSyncState('ingest_exclude_config');
+  if (!v) return { excluded_mime_types: [], excluded_extensions: [] };
+  try { return JSON.parse(v); } catch { return { excluded_mime_types: [], excluded_extensions: [] }; }
+}
+
+function setIngestConfig(config) {
+  setSyncState('ingest_exclude_config', JSON.stringify(config));
+}
+
 module.exports = {
   getGoogleTokens, saveGoogleTokens, clearGoogleTokens,
   upsertFile, upsertFilesBatch, getFile, getPendingFiles, getUnindexedFiles,
@@ -455,4 +467,5 @@ module.exports = {
   upsertSuggestion, getSuggestionWithFile, getSuggestionByFileId, getNextPending, getSuggestions,
   getSuggestionCounts, updateSuggestion,
   getSyncState, setSyncState, getSyncStats,
+  getIngestConfig, setIngestConfig,
 };

@@ -146,6 +146,109 @@ describe('SUITE_API_KEY fallback', () => {
 // asserts the route updates the chunk's embedding_model.
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// GET /api/ingest/config  and  PUT /api/ingest/config
+// ---------------------------------------------------------------------------
+
+describe('GET /api/ingest/config', () => {
+  it('returns default empty config when nothing is set', async () => {
+    const { status, body } = await req('/api/ingest/config', { headers: AUTH });
+    assert.equal(status, 200);
+    assert.deepEqual(body.excluded_mime_types, []);
+    assert.deepEqual(body.excluded_extensions, []);
+  });
+});
+
+describe('PUT /api/ingest/config', () => {
+  it('rejects missing arrays with 400', async () => {
+    const { status, body } = await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH, body: { excluded_mime_types: 'not-an-array' },
+    });
+    assert.equal(status, 400);
+    assert.ok(body.error);
+  });
+
+  it('rejects empty-string entries with 400', async () => {
+    const { status, body } = await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: [''], excluded_extensions: [] },
+    });
+    assert.equal(status, 400);
+    assert.ok(body.error);
+  });
+
+  it('saves and returns the config', async () => {
+    const { status, body } = await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: ['text/csv'], excluded_extensions: ['csv'] },
+    });
+    assert.equal(status, 200);
+    assert.equal(body.ok, true);
+    assert.deepEqual(body.config.excluded_mime_types, ['text/csv']);
+    assert.deepEqual(body.config.excluded_extensions, ['csv']);
+  });
+
+  it('persists so GET reflects the new config', async () => {
+    await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: ['application/pdf'], excluded_extensions: ['pdf'] },
+    });
+    const { status, body } = await req('/api/ingest/config', { headers: AUTH });
+    assert.equal(status, 200);
+    assert.deepEqual(body.excluded_mime_types, ['application/pdf']);
+    assert.deepEqual(body.excluded_extensions, ['pdf']);
+  });
+
+  it('strips leading dots from extensions', async () => {
+    const { body } = await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: [], excluded_extensions: ['.txt'] },
+    });
+    assert.deepEqual(body.config.excluded_extensions, ['txt']);
+  });
+
+  it('requires auth', async () => {
+    const { status } = await req('/api/ingest/config', { method: 'PUT', body: {} });
+    assert.equal(status, 401);
+  });
+});
+
+describe('isProcessable respects user exclusion config', () => {
+  it('blocks a file whose MIME type is in the exclusion list', async () => {
+    await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: ['text/plain'], excluded_extensions: [] },
+    });
+    const { isProcessable } = require('../ingest');
+    const db = require('../db');
+    const cfg = db.getIngestConfig();
+    assert.equal(isProcessable('text/plain', 'note.txt', cfg), false);
+    assert.equal(isProcessable('application/pdf', 'doc.pdf', cfg), true);
+    // reset
+    await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: [], excluded_extensions: [] },
+    });
+  });
+
+  it('blocks a file whose extension is in the exclusion list', async () => {
+    await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: [], excluded_extensions: ['md'] },
+    });
+    const { isProcessable } = require('../ingest');
+    const db = require('../db');
+    const cfg = db.getIngestConfig();
+    assert.equal(isProcessable('text/markdown', 'readme.md', cfg), false);
+    assert.equal(isProcessable('text/markdown', 'readme.txt', cfg), true);
+    // reset
+    await req('/api/ingest/config', {
+      method: 'PUT', headers: AUTH,
+      body: { excluded_mime_types: [], excluded_extensions: [] },
+    });
+  });
+});
+
 describe('POST /api/files/reembed-stale', () => {
   it('dry_run reports stale count without re-embedding, then live run updates them', async () => {
     const db = require('../db');

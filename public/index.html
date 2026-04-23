@@ -464,6 +464,61 @@ button { font-family: inherit; font-size: inherit; color: inherit; }
 #action-feedback { margin-left: auto; font-size: .8rem; opacity: 0; transition: opacity .3s; color: var(--muted); }
 #action-feedback.show { opacity: 1; }
 
+/* Settings overlay */
+#settings-overlay {
+  display: none; position: fixed; inset: 0; z-index: 200;
+  background: rgba(0,0,0,.65); backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  align-items: center; justify-content: center;
+}
+#settings-overlay.open { display: flex; }
+#settings-box {
+  background: #111; border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  padding: 28px 32px; width: min(480px, 92vw);
+  box-shadow: var(--shadow-pop);
+  display: flex; flex-direction: column; gap: 22px;
+}
+#settings-box h3 { font-size: 1rem; font-weight: 600; color: var(--text); }
+.settings-section { display: flex; flex-direction: column; gap: 8px; }
+.settings-section label { font-size: .78rem; color: var(--muted); }
+.settings-section .hint { font-size: .73rem; color: var(--faint); }
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; }
+.excl-tag {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  border-radius: 6px; padding: 3px 8px 3px 10px;
+  font-size: .78rem; color: var(--text-2);
+}
+.excl-tag button {
+  background: none; border: none; color: var(--muted);
+  cursor: pointer; padding: 0; font-size: .9rem; line-height: 1;
+  display: flex; align-items: center;
+}
+.excl-tag button:hover { color: var(--red); }
+.tag-add { display: flex; gap: 6px; }
+.tag-add input {
+  flex: 1; background: var(--surface-1); border: 1px solid var(--border);
+  color: var(--text); padding: 6px 10px; border-radius: var(--radius-sm);
+  font-size: .83rem; font-family: inherit; outline: none;
+}
+.tag-add input:focus { border-color: var(--accent); }
+.tag-add button {
+  background: var(--surface-2); border: 1px solid var(--border-2);
+  color: var(--text-2); padding: 6px 12px; border-radius: var(--radius-sm);
+  font-size: .82rem; cursor: pointer; white-space: nowrap;
+  transition: background .15s;
+}
+.tag-add button:hover { background: var(--surface-3); color: var(--text); }
+.settings-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+#btn-settings {
+  background: transparent; border: 1px solid var(--border);
+  color: var(--muted); padding: 5px 10px; border-radius: 8px;
+  cursor: pointer; font-size: .76rem; transition: all .15s;
+  display: flex; align-items: center; gap: 4px;
+}
+#btn-settings:hover { color: var(--text); border-color: var(--border-2); background: var(--surface-1); }
+
 /* Refine panel */
 #refine-panel {
   display: none; flex-direction: column; gap: 10px;
@@ -614,8 +669,6 @@ button { font-family: inherit; font-size: inherit; color: inherit; }
   #stats .stat-item { font-size: .7rem; }
 }
 </style>
-<script>window.__SUITE_CURRENT__ = 'black';</script>
-<script src="https://maestro-nc.fly.dev/suite-switcher.js" defer></script>
 </head>
 <body>
 
@@ -634,6 +687,7 @@ button { font-family: inherit; font-size: inherit; color: inherit; }
     <span class="stat-item"><span class="stat-dot approved"></span><span class="stat-count" id="stat-approved">–</span> approved</span>
     <span class="stat-item"><span class="stat-dot rejected"></span><span class="stat-count" id="stat-rejected">–</span> rejected</span>
   </div>
+  <button id="btn-settings" onclick="openSettings()" title="Ingest settings">⚙ Settings</button>
   <button id="btn-logout" onclick="logout()">Log out</button>
 </div>
 
@@ -792,6 +846,35 @@ button { font-family: inherit; font-size: inherit; color: inherit; }
     <div id="search-results"><p id="search-empty" style="display:none">No results found.</p></div>
   </div>
 
+</div>
+
+<!-- Settings overlay -->
+<div id="settings-overlay" onclick="closeSettings()">
+  <div id="settings-box" onclick="event.stopPropagation()">
+    <h3>Ingest settings</h3>
+    <div class="settings-section">
+      <label>Excluded MIME types</label>
+      <div class="tag-list" id="excl-mime-tags"></div>
+      <div class="tag-add">
+        <input id="excl-mime-input" placeholder="e.g. text/csv" onkeydown="if(event.key==='Enter')addMimeTag()">
+        <button onclick="addMimeTag()">Add</button>
+      </div>
+      <span class="hint">Files with these MIME types will be skipped during ingestion.</span>
+    </div>
+    <div class="settings-section">
+      <label>Excluded extensions</label>
+      <div class="tag-list" id="excl-ext-tags"></div>
+      <div class="tag-add">
+        <input id="excl-ext-input" placeholder="e.g. csv" onkeydown="if(event.key==='Enter')addExtTag()">
+        <button onclick="addExtTag()">Add</button>
+      </div>
+      <span class="hint">Files with these extensions will be skipped (in addition to the built-in code file blocklist).</span>
+    </div>
+    <div class="settings-actions">
+      <button class="btn btn-ghost" onclick="closeSettings()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveSettings()">Save</button>
+    </div>
+  </div>
 </div>
 
 <!-- Help overlay -->
@@ -1325,6 +1408,7 @@ function setupKeyboard() {
     if (e.key === 'Escape') {
       if (refineOpen) { closeRefine(); return; }
       if (el('help-overlay').classList.contains('open')) { hideHelp(); return; }
+      if (el('settings-overlay').classList.contains('open')) { closeSettings(); return; }
       return;
     }
     if (e.key === '?') { showHelp(); return; }
@@ -1345,6 +1429,72 @@ function setupKeyboard() {
       case ' ': e.preventDefault(); toggleExcerpt(); break;
     }
   });
+}
+
+// ── Settings ───────────────────────────────────────────────────────────────────
+let settingsMimes = [];
+let settingsExts  = [];
+
+async function openSettings() {
+  const cfg = await api('/api/ingest/config');
+  if (!cfg) return;
+  settingsMimes = [...(cfg.excluded_mime_types || [])];
+  settingsExts  = [...(cfg.excluded_extensions || [])];
+  renderSettingsTags();
+  el('settings-overlay').classList.add('open');
+  el('excl-mime-input').focus();
+}
+
+function closeSettings() {
+  el('settings-overlay').classList.remove('open');
+  el('excl-mime-input').value = '';
+  el('excl-ext-input').value  = '';
+}
+
+function renderSettingsTags() {
+  el('excl-mime-tags').innerHTML = settingsMimes.map((m, i) =>
+    `<span class="excl-tag">${esc(m)}<button onclick="removeMimeTag(${i})" title="Remove">×</button></span>`
+  ).join('');
+  el('excl-ext-tags').innerHTML = settingsExts.map((x, i) =>
+    `<span class="excl-tag">${esc(x)}<button onclick="removeExtTag(${i})" title="Remove">×</button></span>`
+  ).join('');
+}
+
+function addMimeTag() {
+  const v = el('excl-mime-input').value.trim();
+  if (!v || settingsMimes.includes(v)) { el('excl-mime-input').value = ''; return; }
+  settingsMimes.push(v);
+  el('excl-mime-input').value = '';
+  renderSettingsTags();
+}
+
+function removeMimeTag(i) {
+  settingsMimes.splice(i, 1);
+  renderSettingsTags();
+}
+
+function addExtTag() {
+  const v = el('excl-ext-input').value.trim().replace(/^\./, '');
+  if (!v || settingsExts.includes(v)) { el('excl-ext-input').value = ''; return; }
+  settingsExts.push(v);
+  el('excl-ext-input').value = '';
+  renderSettingsTags();
+}
+
+function removeExtTag(i) {
+  settingsExts.splice(i, 1);
+  renderSettingsTags();
+}
+
+async function saveSettings() {
+  const r = await api('/api/ingest/config', {
+    method: 'PUT',
+    body: JSON.stringify({ excluded_mime_types: settingsMimes, excluded_extensions: settingsExts }),
+  });
+  if (!r) return;
+  if (r.error) { toast(r.error, true); return; }
+  closeSettings();
+  toast('Ingest settings saved');
 }
 
 // ── Help ───────────────────────────────────────────────────────────────────────
