@@ -2,8 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#a78bfa">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Black">
 <title>black hole</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -545,6 +552,43 @@ button { font-family: inherit; font-size: inherit; color: inherit; }
 }
 #global-loader.visible { opacity: 1; animation: loader 1.3s ease-in-out infinite; }
 @keyframes loader { to { transform: translateX(100%); } }
+
+/* ── Responsive (phone ≤ 640px) ──────────────────────────────────────────── */
+@media (max-width: 640px) {
+  body { font-size: 14px; }
+  #topbar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+    height: auto;
+    min-height: 48px;
+  }
+  #topbar #logo { font-size: .9rem; }
+  #nav { margin-left: 0; order: 3; width: 100%; justify-content: center; }
+  #stats {
+    margin-left: 0;
+    gap: 10px;
+    font-size: .72rem;
+    order: 4;
+    width: 100%;
+    justify-content: space-around;
+    flex-wrap: wrap;
+  }
+  #btn-logout { padding: 4px 10px; font-size: .75rem; }
+  #app { flex-direction: column; overflow-y: auto; }
+  #queue-main, #search-view { padding: 16px !important; }
+  #search-view { padding: 16px !important; }
+  #search-box { padding: 10px 14px; }
+  #help-box { padding: 20px; max-width: 94vw; }
+  .setup-card { padding: 20px; }
+  #card-actions { flex-wrap: wrap; gap: 6px; }
+  .action-btn { padding: 7px 10px; font-size: .8rem; }
+  .key-hint { display: none; }
+  .ingest-counts { flex-wrap: wrap; gap: 10px; font-size: .8rem; }
+}
+@media (max-width: 400px) {
+  #stats .stat-item { font-size: .7rem; }
+}
 </style>
 </head>
 <body>
@@ -1278,6 +1322,14 @@ function toast(msg, isError = false) {
 
 // ── Boot ───────────────────────────────────────────────────────────────────────
 init();
+
+// Register the service worker for offline support + installability.
+// Silently ignore failures — the app is fully functional without it.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
 </script>
 </body>
 </html>

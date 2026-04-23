@@ -42,7 +42,13 @@ if (IS_PROD) {
   if (!AUTH_ENABLED) console.warn('\x1b[33m[auth] AUTH_PASSWORD unset — auth disabled for local dev\x1b[0m');
 }
 
-const AUTH_BYPASS = new Set(['/login', '/api/login', '/api/logout', '/api/health', '/api/google/oauth-callback']);
+const AUTH_BYPASS = new Set([
+  '/login', '/api/login', '/api/logout', '/api/health', '/api/google/oauth-callback',
+  // PWA + offline assets need to load without a session so the app is
+  // installable from the login screen and the offline page can render.
+  '/manifest.json', '/sw.js', '/offline.html',
+  '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/favicon.ico', '/favicon.svg',
+]);
 
 const COOKIE_NAME = 'bh_session';
 
