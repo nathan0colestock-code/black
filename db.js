@@ -83,6 +83,16 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS recommendation_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id TEXT NOT NULL REFERENCES files(id),
+    surfaced_at TEXT NOT NULL DEFAULT (datetime('now')),
+    reason TEXT,
+    action TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_rec_log_file ON recommendation_log(file_id);
+  CREATE INDEX IF NOT EXISTS idx_rec_log_surfaced ON recommendation_log(surfaced_at DESC);
 `);
 
 // vec0 virtual table can't use IF NOT EXISTS in all versions; guard with a query
