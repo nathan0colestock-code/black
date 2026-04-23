@@ -11,6 +11,7 @@ const ai = require('./ai');
 const ingest = require('./ingest');
 const gloss = require('./gloss');
 const comms = require('./comms');
+const recommendations = require('./recommendations');
 
 let packageVersion = '0.0.0';
 try {
@@ -193,6 +194,8 @@ app.get('/api/status', (req, res) => {
       suggestions_pending:  safeNum(() => stats.suggestions_pending  || 0),
       suggestions_approved: safeNum(() => stats.suggestions_approved || 0),
       suggestions_rejected: safeNum(() => stats.suggestions_rejected || 0),
+      recommendations_surfaced_7d: safeNum(() => recommendations.getMetrics().recommendations_surfaced_7d),
+      recommendations_open:        safeNum(() => recommendations.getMetrics().recommendations_open),
     },
     // Legacy fields kept for the browser UI.
     google: safeVal(() => google.status(), {}),
@@ -386,6 +389,39 @@ app.get('/api/suggestions/:id/similar', async (req, res) => {
     res.json({ similar });
   } catch {
     res.json({ similar: [] });
+  }
+});
+
+// ── Recommendations ───────────────────────────────────────────────────────────
+// Periodic pull: surface archived artifacts worth revisiting (reference
+// material, not Nathan's own authored work). Caller (maestro, cron, a UI)
+// GETs whenever it wants — deduplicated via recommendation_log cooldown.
+
+app.get('/api/recommendations', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 5;
+  const cooldownDays = req.query.cooldown_days != null
+    ? parseInt(req.query.cooldown_days, 10)
+    : 90;
+  try {
+    const result = recommendations.pickRecommendations({ limit, cooldownDays });
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/recommendations/:file_id/action', (req, res) => {
+  const { file_id } = req.params;
+  const action = req.body?.action;
+  if (!['opened', 'dismissed'].includes(action)) {
+    return res.status(400).json({ error: "action must be 'opened' or 'dismissed'" });
+  }
+  try {
+    const updated = recommendations.recordAction(file_id, action);
+    if (!updated) return res.status(404).json({ error: 'no recommendation log entry for file' });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
 });
 
