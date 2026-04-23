@@ -4,9 +4,11 @@ const COMMS_URL = () => (process.env.COMMS_URL || 'http://localhost:3748').repla
 const COMMS_API_KEY = () => process.env.COMMS_API_KEY || '';
 
 function headers() {
+  // Suite convention: Authorization: Bearer <key>. Comms still accepts
+  // X-API-Key as a fallback for backwards compatibility.
   return {
     'Content-Type': 'application/json',
-    'X-API-Key': COMMS_API_KEY(),
+    'Authorization': `Bearer ${COMMS_API_KEY()}`,
   };
 }
 
