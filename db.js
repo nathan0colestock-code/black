@@ -46,7 +46,12 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
     chunk_index INTEGER NOT NULL,
-    content TEXT NOT NULL
+    content TEXT NOT NULL,
+    -- Which embedding model produced vec_chunks.embedding for this chunk.
+    -- Defaults to 'text-embedding-004' so pre-existing rows (from before
+    -- the column existed) are correctly labeled as stale after the
+    -- 2026-04 upgrade to gemini-embedding-001. See ai.js EMBED_MODEL.
+    embedding_model TEXT DEFAULT 'text-embedding-004'
   );
   CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file_id);
 
@@ -80,6 +85,17 @@ try {
   )`);
 } catch (e) {
   if (!e.message.includes('already exists')) throw e;
+}
+
+// Idempotent: add chunks.embedding_model on existing databases. Defaults
+// to 'text-embedding-004' so rows written before the 2026-04 upgrade to
+// gemini-embedding-001 are correctly labeled as stale. A future "re-embed"
+// job can use this column to target only model-mismatched chunks.
+{
+  const cols = db.pragma("table_info(chunks)").map(c => c.name);
+  if (!cols.includes('embedding_model')) {
+    db.exec(`ALTER TABLE chunks ADD COLUMN embedding_model TEXT DEFAULT 'text-embedding-004'`);
+  }
 }
 
 // ── Google tokens ────────────────────────────────────────────────────────────
@@ -154,6 +170,21 @@ function getUnindexedFiles(limit = 50) {
   `).all(limit);
 }
 
+// Files whose chunks were embedded under a different model than the one
+// currently in use. Feeds an eventual "re-embed everything on the new model"
+// job — the caller resets indexed_at to null for these files so the normal
+// embedAndClassify loop picks them up again.
+function getFilesWithStaleEmbeddings(currentModel, limit = 50) {
+  return db.prepare(`
+    SELECT DISTINCT f.id
+    FROM files f
+    JOIN chunks c ON c.file_id = f.id
+    WHERE f.extract_status = 'done'
+      AND c.embedding_model != ?
+    LIMIT ?
+  `).all(currentModel, limit);
+}
+
 function setFileContent(id, content, status) {
   db.prepare('UPDATE files SET content = ?, extract_status = ? WHERE id = ?').run(content, status, id);
 }
@@ -184,19 +215,19 @@ function getUnindexedByMime() {
 
 // ── Chunks + vectors ──────────────────────────────────────────────────────────
 
-function insertChunk(fileId, chunkIndex, content, embeddingValues) {
+function insertChunk(fileId, chunkIndex, content, embeddingValues, embeddingModel) {
   const info = db.prepare(
-    'INSERT INTO chunks(file_id, chunk_index, content) VALUES (?, ?, ?)'
-  ).run(fileId, chunkIndex, content);
+    'INSERT INTO chunks(file_id, chunk_index, content, embedding_model) VALUES (?, ?, ?, ?)'
+  ).run(fileId, chunkIndex, content, embeddingModel || 'text-embedding-004');
   const chunkId = info.lastInsertRowid;
   const blob = serialize_float32(embeddingValues);
   db.prepare('INSERT INTO vec_chunks(chunk_id, embedding) VALUES (?, ?)').run(chunkId, blob);
   return chunkId;
 }
 
-const insertChunksBatch = db.transaction((fileId, chunks) => {
+const insertChunksBatch = db.transaction((fileId, chunks, embeddingModel) => {
   for (let i = 0; i < chunks.length; i++) {
-    insertChunk(fileId, i, chunks[i].content, chunks[i].embedding);
+    insertChunk(fileId, i, chunks[i].content, chunks[i].embedding, embeddingModel);
   }
 });
 
@@ -352,6 +383,7 @@ function getSyncStats() {
 module.exports = {
   getGoogleTokens, saveGoogleTokens, clearGoogleTokens,
   upsertFile, upsertFilesBatch, getFile, getPendingFiles, getUnindexedFiles,
+  getFilesWithStaleEmbeddings,
   setFileContent, setFileIndexed, getFileCounts, getUnindexedByMime,
   insertChunk, insertChunksBatch, clearChunks, semanticSearch, similarFiles,
   upsertSuggestion, getSuggestionWithFile, getNextPending, getSuggestions,

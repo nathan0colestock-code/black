@@ -328,7 +328,11 @@ async function embedAndClassify() {
         if (chunks.length > 0) {
           const embeddings = await ai.embedChunks(chunks, 150);
           db.clearChunks(id);
-          db.insertChunksBatch(id, chunks.map((c, i) => ({ content: c, embedding: embeddings[i] })));
+          db.insertChunksBatch(
+            id,
+            chunks.map((c, i) => ({ content: c, embedding: embeddings[i] })),
+            ai.EMBED_MODEL,
+          );
           embeddedChars = chunks.reduce((s, c) => s + c.length, 0);
         }
         await sleep(150);
@@ -392,9 +396,16 @@ async function runCrawl(folderIds = null) {
   running = true; runningPhase = 'crawl'; cancelRequested = false;
   db.setSyncState('ingest_running', '1');
   (async () => {
-    try { await crawl(folderIds); broadcast('done', { phase: 'crawl', stats: db.getSyncStats(), estimate: estimate(), cancelled: cancelRequested }); }
+    let ok = false;
+    try { await crawl(folderIds); ok = true; broadcast('done', { phase: 'crawl', stats: db.getSyncStats(), estimate: estimate(), cancelled: cancelRequested }); }
     catch (e) { broadcast('error', { message: e.message }); }
-    finally { running = false; runningPhase = null; cancelRequested = false; db.setSyncState('ingest_running', '0'); }
+    finally {
+      running = false; runningPhase = null; cancelRequested = false;
+      db.setSyncState('ingest_running', '0');
+      // last_ingest_at feeds /api/status, polled by maestro. Without this
+      // it was always null — the suite-wide status metric was unusable.
+      if (ok) db.setSyncState('last_ingest_at', String(Date.now()));
+    }
   })();
   return { started: true };
 }
@@ -406,12 +417,18 @@ async function runProcess() {
   db.setSyncState('ingest_running', '1');
   resetActualCost();
   (async () => {
+    let ok = false;
     try {
       await extract();
       await embedAndClassify();
+      ok = true;
       broadcast('done', { phase: 'process', stats: db.getSyncStats(), actual_cost: getActualCost() });
     } catch (e) { broadcast('error', { message: e.message }); }
-    finally { running = false; runningPhase = null; db.setSyncState('ingest_running', '0'); }
+    finally {
+      running = false; runningPhase = null;
+      db.setSyncState('ingest_running', '0');
+      if (ok) db.setSyncState('last_ingest_at', String(Date.now()));
+    }
   })();
   return { started: true };
 }
@@ -424,14 +441,20 @@ async function run() {
   db.setSyncState('ingest_running', '1');
   resetActualCost();
   (async () => {
+    let ok = false;
     try {
       if (db.getSyncState('crawl_complete') !== '1') await crawl();
       runningPhase = 'process';
       await extract();
       await embedAndClassify();
+      ok = true;
       broadcast('done', { stats: db.getSyncStats(), actual_cost: getActualCost() });
     } catch (e) { broadcast('error', { message: e.message }); }
-    finally { running = false; runningPhase = null; db.setSyncState('ingest_running', '0'); }
+    finally {
+      running = false; runningPhase = null;
+      db.setSyncState('ingest_running', '0');
+      if (ok) db.setSyncState('last_ingest_at', String(Date.now()));
+    }
   })();
   return { started: true };
 }

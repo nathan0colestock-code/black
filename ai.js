@@ -2,9 +2,18 @@ const { GoogleGenAI } = require('@google/genai');
 
 const genai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-const EMBED_MODEL = 'text-embedding-004';
+// Google retired text-embedding-004 — /api/search started 500'ing in prod.
+// gemini-embedding-001 is the supported successor on the Gemini Developer API.
+// It defaults to 3072 dims but accepts outputDimensionality for downshifting;
+// we pin 768 so the existing vec0 virtual table (float[768]) keeps working
+// without a schema migration. Old chunks embedded under text-embedding-004 are
+// NOT cosine-comparable with the new model — embedAndClassify now tags each
+// chunk with its embedding_model so a future "re-embed all" job can target
+// stale rows only.
+const EMBED_MODEL = 'gemini-embedding-001';
+const EMBED_DIM = 768;
 const CLASSIFY_MODEL = 'gemini-2.5-flash';
-const EMBED_MAX_CHARS = 6000; // ~1500 tokens; text-embedding-004 max is 2048
+const EMBED_MAX_CHARS = 6000; // ~1500 tokens; safe for gemini-embedding-001
 const CHUNK_SIZE = 1600;      // chars per chunk (~400 tokens)
 const CHUNK_OVERLAP = 200;    // chars of overlap between chunks
 
@@ -22,12 +31,15 @@ function chunkText(text) {
   return chunks.filter(c => c.length > 20);
 }
 
-// Embed a single text string. Returns a number[] (Float64 from Gemini).
+// Embed a single text string. Returns a number[] at EMBED_DIM dimensions.
 async function embed(text) {
   const truncated = text.slice(0, EMBED_MAX_CHARS);
   const response = await genai.models.embedContent({
     model: EMBED_MODEL,
     contents: truncated,
+    // gemini-embedding-001 emits 3072-dim vectors by default. Pin to 768 so
+    // the blobs continue to fit vec_chunks.embedding(float[768]).
+    config: { outputDimensionality: EMBED_DIM },
   });
   // SDK v0.14.x returns { embedding: { values } } or { embeddings: [{ values }] }
   const values = response?.embedding?.values ?? response?.embeddings?.[0]?.values;
@@ -121,4 +133,7 @@ async function reclassify(file, refinementNotes) {
   return parsed;
 }
 
-module.exports = { embed, embedChunks, chunkText, classify, reclassify };
+module.exports = {
+  embed, embedChunks, chunkText, classify, reclassify,
+  EMBED_MODEL, EMBED_DIM,
+};
