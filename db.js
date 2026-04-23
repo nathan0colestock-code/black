@@ -2,8 +2,16 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { serialize_float32 } = require('sqlite-vec');
 const sqliteVec = require('sqlite-vec');
+
+// sqlite-vec@0.1.6 doesn't export serialize_float32 (only getLoadablePath + load).
+// Every float32 vector we insert or query needs to be serialized as the raw
+// little-endian bytes of a Float32Array so vec0's float[N] BLOB column accepts
+// it. One helper, used by every insertChunk / updateChunkEmbedding / search call.
+function serialize_float32(values) {
+  const f32 = new Float32Array(values);
+  return Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
+}
 
 const rawDir = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DATA_DIR = rawDir.startsWith('~')
