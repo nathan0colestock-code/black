@@ -51,6 +51,9 @@ All `/api/*` routes require Bearer auth with either `API_KEY` or `SUITE_API_KEY`
 - `POST /api/ingest/crawl` — crawl phase (discover Drive files)
 - `POST /api/ingest/process` — extract + embed + classify phase
 - `POST /api/files/reembed-stale` — re-embed chunks whose `embedding_model` differs from the current model. Body: `{ limit?: 100, dry_run?: false }`. Returns `{ scanned, stale, reembedded, remaining }`.
+- `GET /api/recommendations?limit=5` — surface 1-5 archived artifacts worth revisiting. Only non-Nathan-authored reference material (classifier destination = `gloss_reference`), de-duplicated by a 90-day cooldown log. Intended for maestro or any other caller to pull on demand — **not** a push notification.
+- `POST /api/recommendations/:file_id/action` — mark an earlier recommendation `opened` or `dismissed` so the stats are meaningful.
+- `POST /api/files/:id/open-in-scribe` — create a new Scribe doc seeded with this file's extracted content (≤8k chars). Returns `{ ok, scribe_url, document_id }`. Wired to the "↗ Open in Scribe" button on every search result.
 
 ---
 
