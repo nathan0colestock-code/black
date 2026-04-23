@@ -328,7 +328,11 @@ async function embedAndClassify() {
         if (chunks.length > 0) {
           const embeddings = await ai.embedChunks(chunks, 150);
           db.clearChunks(id);
-          db.insertChunksBatch(id, chunks.map((c, i) => ({ content: c, embedding: embeddings[i] })));
+          db.insertChunksBatch(
+            id,
+            chunks.map((c, i) => ({ content: c, embedding: embeddings[i] })),
+            ai.EMBED_MODEL,
+          );
           embeddedChars = chunks.reduce((s, c) => s + c.length, 0);
         }
         await sleep(150);
