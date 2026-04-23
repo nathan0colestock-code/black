@@ -19,13 +19,18 @@ try {
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3749', 10);
+const IS_PROD = process.env.NODE_ENV === 'production';
+// Bind localhost-only outside prod. Black holds Google Drive OAuth
+// credentials; a 0.0.0.0 bind on a laptop with auth disabled was a LAN-
+// reachable open door. Fly needs 0.0.0.0 for its proxy.
+const BIND_HOST = IS_PROD ? '0.0.0.0' : (process.env.BIND_HOST || '127.0.0.1');
 
 app.use(helmet({ contentSecurityPolicy: false }));
+if (IS_PROD) app.set('trust proxy', 1);
 app.use(express.json());
 
 // ── Auth ─────────────────────────────────────────────────────────────────────
 
-const IS_PROD = process.env.NODE_ENV === 'production';
 let AUTH_PASSWORD = process.env.AUTH_PASSWORD;
 let SESSION_SECRET = process.env.SESSION_SECRET;
 // Auth is enforced whenever any credential (cookie password or API key) is
@@ -39,7 +44,9 @@ if (IS_PROD) {
   }
 } else {
   if (!SESSION_SECRET) { SESSION_SECRET = 'dev'; console.warn('\x1b[33m[auth] SESSION_SECRET unset — using dev fallback\x1b[0m'); }
-  if (!AUTH_ENABLED) console.warn('\x1b[33m[auth] AUTH_PASSWORD unset — auth disabled for local dev\x1b[0m');
+  if (!AUTH_ENABLED) {
+    console.warn('\x1b[33m[auth] AUTH_PASSWORD unset — auth disabled (bound to ' + BIND_HOST + ' only)\x1b[0m');
+  }
 }
 
 const AUTH_BYPASS = new Set([
@@ -150,7 +157,8 @@ app.post('/api/login', (req, res) => {
   const ok = AUTH_ENABLED && a.length === b.length && crypto.timingSafeEqual(a, b);
   if (!ok) return res.redirect('/login?err=1');
   const token = makeToken();
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/`);
+  const secure = IS_PROD ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly${secure}; SameSite=Lax; Path=/`);
   return res.redirect('/');
 });
 
@@ -423,7 +431,7 @@ app.post('/api/files/reembed-stale', async (req, res) => {
 // ── Start ─────────────────────────────────────────────────────────────────────
 
 if (require.main === module) {
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, BIND_HOST, () => {
     // Clear any stale ingest_running flag left by a previous crashed/killed process.
     if (db.getSyncState('ingest_running') === '1') {
       db.setSyncState('ingest_running', '0');
