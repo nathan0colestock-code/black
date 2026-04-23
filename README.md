@@ -13,7 +13,9 @@ The point is to have **one URL that searches everything you've ever stored** —
 - **iCloud** text/markdown exports
 - Anything else you drop in the ingest directory
 
-Each file is extracted to text, chunked, and embedded with Gemini's `text-embedding-004`. Chunks live in SQLite alongside a vector index (`sqlite-vec`).
+Each file is extracted to text, chunked, and embedded with Gemini's `gemini-embedding-001` (pinned to 768 dimensions so the existing `vec_chunks(float[768])` table keeps working). Chunks live in SQLite alongside a vector index (`sqlite-vec`).
+
+> **Model note:** black migrated off the retired `text-embedding-004` in 2026-04. Pre-existing chunks carry an `embedding_model` tag so `POST /api/files/reembed-stale` can re-embed only the rows whose model differs from the current one — no cold re-ingest of 100K+ files required.
 
 ---
 
@@ -44,9 +46,11 @@ npm test
 All `/api/*` routes require Bearer auth with either `API_KEY` or `SUITE_API_KEY`.
 
 - `GET /api/health` — liveness, no auth
-- `GET /api/status` — suite-standard status envelope
-- `GET /api/search?q=...` — full-text + vector search across everything indexed
-- `POST /api/ingest` — trigger an ingest run
+- `GET /api/status` — suite-standard status envelope (includes `last_ingest_at`)
+- `GET /api/search?q=...` — vector search across everything indexed
+- `POST /api/ingest/crawl` — crawl phase (discover Drive files)
+- `POST /api/ingest/process` — extract + embed + classify phase
+- `POST /api/files/reembed-stale` — re-embed chunks whose `embedding_model` differs from the current model. Body: `{ limit?: 100, dry_run?: false }`. Returns `{ scanned, stale, reembedded, remaining }`.
 
 ---
 
