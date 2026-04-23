@@ -1,0 +1,32 @@
+app = "black-hole"
+primary_region = "sjc"
+
+[build]
+
+[env]
+  PORT     = "3749"
+  DATA_DIR = "/data"
+
+[http_service]
+  internal_port       = 3749
+  force_https         = true
+  auto_stop_machines  = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type       = "connections"
+    hard_limit = 10
+    soft_limit = 5
+
+[[vm]]
+  # Use 2 GB during the processing run; scale down to 512 MB afterward with:
+  #   fly scale memory 512
+  memory   = "2gb"
+  cpu_kind = "shared"
+  cpus     = 1
+
+[[mounts]]
+  source      = "black_hole_data"
+  destination = "/data"
+  initial_size = "20gb"

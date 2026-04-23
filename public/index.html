@@ -1,0 +1,1283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>black hole</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #000;
+  --surface-1: rgba(255,255,255,.03);
+  --surface-2: rgba(255,255,255,.06);
+  --surface-3: rgba(255,255,255,.09);
+  --border:    rgba(255,255,255,.07);
+  --border-2:  rgba(255,255,255,.12);
+  --text:      rgba(255,255,255,.92);
+  --text-2:    rgba(255,255,255,.70);
+  --muted:     rgba(255,255,255,.46);
+  --faint:     rgba(255,255,255,.26);
+  --accent:    #a78bfa;
+  --accent-2:  #8b5cf6;
+  --green:     #4ade80;
+  --yellow:    #facc15;
+  --blue:      #60a5fa;
+  --orange:    #fb923c;
+  --teal:      #2dd4bf;
+  --red:       #f87171;
+
+  --radius-lg: 16px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
+
+  --shadow-pop: 0 20px 60px -24px rgba(0,0,0,.95),
+                0 6px 18px -6px rgba(0,0,0,.8),
+                inset 0 1px 0 rgba(255,255,255,.06);
+  --shadow-soft: 0 10px 30px -18px rgba(0,0,0,.9),
+                 inset 0 1px 0 rgba(255,255,255,.05);
+
+  --gloss: linear-gradient(180deg, rgba(255,255,255,.05) 0%,
+                                    rgba(255,255,255,.02) 35%,
+                                    rgba(255,255,255,0)   100%);
+}
+
+html, body { height: 100%; }
+body {
+  background: radial-gradient(1200px 800px at 20% -10%, rgba(167,139,250,.08), transparent 60%),
+              radial-gradient(900px 600px at 100% 110%, rgba(96,165,250,.05), transparent 60%),
+              var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 14.5px; line-height: 1.55; letter-spacing: -0.005em;
+  display: flex; flex-direction: column;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+
+button { font-family: inherit; font-size: inherit; color: inherit; }
+
+/* ── Top bar ───────────────────────────────────────────────────────────────── */
+#topbar {
+  display: flex; align-items: center; gap: 18px;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(255,255,255,.025), rgba(255,255,255,0));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  flex-shrink: 0;
+  position: relative; z-index: 10;
+}
+#logo {
+  font-size: .95rem; font-weight: 600; letter-spacing: -.01em;
+  display: flex; align-items: center; gap: 8px;
+  color: var(--text);
+}
+#logo .dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, var(--accent), var(--accent-2) 60%, #000 100%);
+  box-shadow: 0 0 16px rgba(167,139,250,.6), inset 0 1px 1px rgba(255,255,255,.35);
+}
+#nav { display: flex; gap: 2px; margin-left: 6px; }
+.nav-btn {
+  background: transparent; border: none; color: var(--muted);
+  padding: 6px 14px; border-radius: 8px;
+  cursor: pointer; font-size: .84rem; font-weight: 500;
+  transition: color .15s, background .15s;
+}
+.nav-btn:hover { color: var(--text); background: var(--surface-1); }
+.nav-btn.active { color: var(--text); background: var(--surface-2); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+#stats { margin-left: auto; display: flex; gap: 14px; font-size: .78rem; color: var(--muted); }
+.stat-item { display: flex; align-items: center; gap: 6px; }
+.stat-dot { width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 8px currentColor; }
+.stat-dot.pending  { color: var(--accent); background: currentColor; }
+.stat-dot.approved { color: var(--green); background: currentColor; }
+.stat-dot.rejected { color: var(--red); background: currentColor; }
+.stat-count { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+#ingest-status-bar { font-size: .78rem; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+#ingest-status-bar .spinner { width: 10px; height: 10px; border: 1.5px solid var(--border-2); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+#btn-logout {
+  background: transparent; border: 1px solid var(--border);
+  color: var(--muted); padding: 5px 12px; border-radius: 8px;
+  cursor: pointer; font-size: .76rem; transition: all .15s;
+}
+#btn-logout:hover { color: var(--text); border-color: var(--border-2); background: var(--surface-1); }
+
+/* ── Views ───────────────────────────────────────────────────────────────── */
+#app { flex: 1; overflow: hidden; display: flex; }
+.view { display: none; flex: 1; overflow: hidden; }
+.view.active { display: flex; }
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 10px 18px; border-radius: var(--radius-md);
+  font-size: .88rem; font-weight: 500; cursor: pointer;
+  transition: transform .08s, background .15s, border-color .15s, opacity .15s;
+  border: 1px solid transparent;
+  letter-spacing: -0.005em;
+}
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.btn-primary {
+  background: linear-gradient(180deg, #fff 0%, #e5e5e5 100%);
+  color: #000; border-color: rgba(255,255,255,.25);
+  box-shadow: 0 6px 24px -6px rgba(255,255,255,.2), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.btn-primary:hover { background: linear-gradient(180deg, #fff, #fafafa); }
+
+.btn-secondary {
+  background: var(--surface-2); color: var(--text);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+}
+.btn-secondary:hover { background: var(--surface-3); border-color: var(--border-2); }
+
+.btn-ghost {
+  background: transparent; color: var(--text-2);
+  border-color: var(--border);
+}
+.btn-ghost:hover { background: var(--surface-1); color: var(--text); border-color: var(--border-2); }
+
+.btn-danger {
+  background: rgba(248,113,113,.08); color: var(--red);
+  border-color: rgba(248,113,113,.25);
+}
+.btn-danger:hover { background: rgba(248,113,113,.14); border-color: rgba(248,113,113,.4); }
+
+/* ── Setup / onboarding ──────────────────────────────────────────────────── */
+#setup-banner {
+  display: none;
+  flex: 1; flex-direction: column; align-items: center; justify-content: center;
+  padding: 48px 32px; text-align: center;
+  overflow-y: auto;
+}
+.setup-card {
+  display: none;
+  flex-direction: column; align-items: center; gap: 16px;
+  max-width: 580px; width: 100%;
+}
+.setup-card.active { display: flex; }
+.setup-icon {
+  width: 56px; height: 56px; border-radius: 18px;
+  background: var(--gloss), var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--accent);
+  box-shadow: var(--shadow-soft);
+  margin-bottom: 4px;
+}
+.setup-card h2 {
+  font-size: 1.45rem; font-weight: 600; letter-spacing: -.02em;
+  background: linear-gradient(180deg, #fff, #b5b5b5);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.setup-card p.lede { color: var(--text-2); max-width: 440px; font-size: .95rem; }
+.setup-card .actions { display: flex; gap: 10px; margin-top: 6px; }
+
+/* Folder picker */
+#folder-picker {
+  width: 100%; max-width: 580px;
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  margin-top: 14px; text-align: left;
+  overflow: hidden;
+}
+.fp-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: .78rem; color: var(--muted); text-transform: uppercase;
+  letter-spacing: .12em; font-weight: 600;
+}
+.fp-header .fp-count { color: var(--accent); }
+.fp-list {
+  max-height: 340px; overflow-y: auto;
+}
+.fp-list::-webkit-scrollbar { width: 8px; }
+.fp-list::-webkit-scrollbar-track { background: transparent; }
+.fp-list::-webkit-scrollbar-thumb { background: var(--surface-2); border-radius: 4px; }
+.fp-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px; cursor: pointer;
+  border-bottom: 1px solid rgba(255,255,255,.04);
+  transition: background .12s;
+}
+.fp-item:last-child { border-bottom: none; }
+.fp-item:hover { background: var(--surface-1); }
+.fp-checkbox {
+  width: 16px; height: 16px; border-radius: 4px;
+  border: 1px solid var(--border-2);
+  background: var(--surface-1);
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; transition: all .15s;
+}
+.fp-item.selected .fp-checkbox {
+  background: var(--accent); border-color: var(--accent);
+  box-shadow: 0 0 14px rgba(167,139,250,.5);
+}
+.fp-checkbox svg { opacity: 0; color: #000; }
+.fp-item.selected .fp-checkbox svg { opacity: 1; }
+.fp-folder-icon { color: var(--muted); flex-shrink: 0; }
+.fp-item.selected .fp-folder-icon { color: var(--accent); }
+.fp-name { flex: 1; font-size: .9rem; color: var(--text); }
+.fp-meta { font-size: .74rem; color: var(--muted); }
+.fp-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: rgba(0,0,0,.3);
+}
+.fp-select-all {
+  background: none; border: none; color: var(--muted);
+  font-size: .78rem; cursor: pointer; padding: 4px 8px; border-radius: 6px;
+  transition: color .15s;
+}
+.fp-select-all:hover { color: var(--text); background: var(--surface-1); }
+
+/* Estimate summary */
+#estimate-summary {
+  width: 100%;
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 22px 26px;
+  box-shadow: var(--shadow-pop);
+  text-align: left;
+}
+.est-big {
+  font-size: 2.8rem; font-weight: 700; letter-spacing: -.03em;
+  background: linear-gradient(180deg, #fff, var(--accent));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-align: center;
+  margin-bottom: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.est-label { color: var(--muted); font-size: .82rem; text-align: center;
+  margin-bottom: 18px; letter-spacing: -.005em; }
+.est-row {
+  display: flex; justify-content: space-between; padding: 7px 0;
+  font-size: .86rem; border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.est-row:first-of-type { border-top: none; }
+.est-row .est-name { color: var(--text-2); }
+.est-row .est-val  { color: var(--text); }
+
+#estimate-breakdown {
+  width: 100%;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 20px;
+  text-align: left; margin-top: 12px;
+}
+#estimate-breakdown h4 {
+  color: var(--muted); font-size: .7rem; text-transform: uppercase;
+  letter-spacing: .12em; margin-bottom: 10px; font-weight: 600;
+}
+.bd-row {
+  display: grid; grid-template-columns: 1fr auto auto; gap: 14px;
+  padding: 5px 0; font-size: .84rem; font-variant-numeric: tabular-nums;
+}
+.bd-row .bd-mime { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bd-row .bd-count { color: var(--muted); }
+.bd-row .bd-cost  { color: var(--accent); text-align: right; min-width: 70px; font-weight: 500; }
+.est-footnote { color: var(--faint); font-size: .75rem; margin-top: 14px; text-align: center; max-width: 440px; margin-inline: auto; }
+
+/* ── Queue view ──────────────────────────────────────────────────────────── */
+#queue-view { flex-direction: row; overflow: hidden; }
+#queue-main {
+  flex: 1; display: flex; flex-direction: column; overflow: hidden;
+  padding: 22px 26px; gap: 14px;
+}
+#queue-sidebar {
+  width: 280px; border-left: 1px solid var(--border);
+  display: flex; flex-direction: column; padding: 22px 20px; gap: 10px;
+  overflow-y: auto; flex-shrink: 0;
+  background: linear-gradient(180deg, rgba(255,255,255,.015), transparent);
+}
+#queue-sidebar h3 { font-size: .7rem; text-transform: uppercase; letter-spacing: .12em;
+  color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+.similar-item {
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; font-size: .8rem;
+}
+.similar-item:hover { border-color: var(--border-2); }
+.similar-item .sim-name { color: var(--text); font-weight: 500; margin-bottom: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.similar-item .sim-path { color: var(--muted); font-size: .72rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Ingest progress panel */
+#ingest-panel {
+  display: none;
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  box-shadow: var(--shadow-soft);
+}
+#ingest-panel.visible { display: block; }
+.ip-top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.ip-phase { font-size: .88rem; color: var(--text); font-weight: 500; flex: 1; }
+.ip-stop {
+  background: rgba(248,113,113,.08); color: var(--red);
+  border: 1px solid rgba(248,113,113,.2);
+  padding: 5px 12px; border-radius: 7px; font-size: .76rem; cursor: pointer;
+  transition: all .15s;
+}
+.ip-stop:hover { background: rgba(248,113,113,.16); border-color: rgba(248,113,113,.4); }
+.progress-bar { height: 4px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
+.progress-fill {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-2) 100%);
+  box-shadow: 0 0 12px rgba(167,139,250,.6);
+  border-radius: 999px; transition: width .3s;
+}
+.progress-fill.indeterminate {
+  width: 30% !important;
+  animation: indet 1.4s ease-in-out infinite;
+}
+@keyframes indet {
+  0%   { transform: translateX(-120%); }
+  100% { transform: translateX(400%); }
+}
+.ingest-counts { display: flex; gap: 18px; font-size: .76rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ingest-counts b { color: var(--text); font-weight: 600; }
+.ingest-counts .cost b { color: var(--accent); }
+
+/* Card */
+#card {
+  flex: 1; display: none; flex-direction: column; gap: 14px;
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  overflow-y: auto; padding: 26px 28px;
+  box-shadow: var(--shadow-pop);
+}
+#card-empty {
+  flex: 1; display: none; flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px; color: var(--muted); text-align: center;
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+#card-empty h2 { color: var(--text); font-size: 1.2rem; font-weight: 600; letter-spacing: -.01em; }
+
+.card-header { display: flex; align-items: flex-start; gap: 12px; }
+.card-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 999px;
+  font-size: .72rem; font-weight: 600; letter-spacing: -.005em;
+  flex-shrink: 0; margin-top: 3px;
+}
+.badge-gloss_artifact_done { background: rgba(74,222,128,.1);  color: var(--green);  border: 1px solid rgba(74,222,128,.25); }
+.badge-gloss_artifact_wip  { background: rgba(250,204,21,.1);  color: var(--yellow); border: 1px solid rgba(250,204,21,.25); }
+.badge-gloss_reference     { background: rgba(96,165,250,.1);  color: var(--blue);   border: 1px solid rgba(96,165,250,.25); }
+.badge-comms_person        { background: rgba(251,146,60,.1);  color: var(--orange); border: 1px solid rgba(251,146,60,.25); }
+.badge-comms_meeting       { background: rgba(45,212,191,.1);  color: var(--teal);   border: 1px solid rgba(45,212,191,.25); }
+.badge-skip                { background: var(--surface-2);     color: var(--muted);  border: 1px solid var(--border); }
+
+.card-title-block { flex: 1; min-width: 0; }
+.card-title {
+  font-size: 1.25rem; font-weight: 600; letter-spacing: -.015em; line-height: 1.3;
+  color: var(--text);
+}
+.card-path { font-size: .82rem; color: var(--muted); margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-path a { color: var(--accent); text-decoration: none; }
+.card-path a:hover { text-decoration: underline; }
+.card-confidence { font-size: .78rem; color: var(--muted); margin-top: 6px; display: flex; align-items: center; gap: 6px; }
+.conf-bar { display: inline-block; width: 60px; height: 3px; background: var(--surface-2);
+  border-radius: 999px; overflow: hidden; }
+.conf-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  border-radius: 999px; box-shadow: 0 0 6px rgba(167,139,250,.5); }
+
+.card-summary { color: var(--text-2); line-height: 1.65; font-size: .94rem; }
+.card-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.meta-tag {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px;
+  padding: 3px 9px; font-size: .76rem; color: var(--text-2);
+}
+
+.card-excerpt {
+  background: rgba(0,0,0,.3); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px; font-size: .86rem; color: var(--text-2); line-height: 1.65;
+  max-height: 180px; overflow: hidden; position: relative; cursor: pointer;
+  transition: max-height .25s;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.card-excerpt.expanded { max-height: 600px; }
+.card-excerpt::after {
+  content: ''; position: absolute; bottom: 0; left: 0; right: 0;
+  height: 50px; background: linear-gradient(transparent, rgba(0,0,0,.8));
+  pointer-events: none;
+}
+.card-excerpt.expanded::after { display: none; }
+.excerpt-hint { font-size: .72rem; color: var(--faint); margin-top: -4px; }
+
+/* Actions */
+#card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.action-btn {
+  display: flex; align-items: center; gap: 7px;
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border);
+  color: var(--text); padding: 8px 14px; border-radius: var(--radius-md);
+  font-size: .85rem; cursor: pointer;
+  transition: background .15s, border-color .15s, transform .08s;
+  font-weight: 500;
+}
+.action-btn:hover { background: var(--surface-2); border-color: var(--border-2); }
+.action-btn:active { transform: translateY(1px); }
+.action-btn.approve { border-color: rgba(74,222,128,.25); color: var(--green); }
+.action-btn.approve:hover { background: rgba(74,222,128,.08); border-color: rgba(74,222,128,.4); }
+.action-btn.reject { border-color: rgba(248,113,113,.22); color: var(--red); }
+.action-btn.reject:hover { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.4); }
+.key-hint {
+  background: rgba(0,0,0,.4); border: 1px solid var(--border);
+  padding: 1px 6px; border-radius: 4px; font-size: .68rem; color: var(--muted);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-weight: 500;
+}
+#action-feedback { margin-left: auto; font-size: .8rem; opacity: 0; transition: opacity .3s; color: var(--muted); }
+#action-feedback.show { opacity: 1; }
+
+/* Refine panel */
+#refine-panel {
+  display: none; flex-direction: column; gap: 10px;
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: 14px;
+}
+#refine-panel.open { display: flex; }
+#refine-panel label { font-size: .78rem; color: var(--muted); }
+#refine-input {
+  background: rgba(0,0,0,.3); border: 1px solid var(--border);
+  color: var(--text); padding: 10px 12px; border-radius: 8px; font-size: .9rem;
+  resize: vertical; min-height: 70px; outline: none; font-family: inherit;
+  transition: border-color .15s;
+}
+#refine-input:focus { border-color: var(--accent); }
+#refine-actions { display: flex; gap: 8px; }
+
+/* ── Search view ─────────────────────────────────────────────────────────── */
+#search-view { flex-direction: column; padding: 24px 28px; gap: 16px; overflow-y: auto; }
+#search-box {
+  display: flex; align-items: center; gap: 12px;
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 13px 18px;
+  box-shadow: var(--shadow-soft);
+  transition: border-color .15s;
+}
+#search-box:focus-within { border-color: var(--border-2); }
+#search-box svg { color: var(--muted); flex-shrink: 0; }
+#search-input {
+  flex: 1; background: none; border: none; color: var(--text); font-size: 1rem;
+  outline: none; font-family: inherit; letter-spacing: -.005em;
+}
+#search-input::placeholder { color: var(--faint); }
+#search-results { display: flex; flex-direction: column; gap: 10px; }
+.result-card {
+  background: var(--gloss), var(--surface-1);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 6px;
+  text-decoration: none;
+  transition: border-color .15s, background .15s;
+}
+.result-card:hover { border-color: var(--border-2); background: var(--surface-2); }
+.result-header { display: flex; align-items: center; gap: 10px; }
+.result-name { font-weight: 500; flex: 1; color: var(--text); font-size: .92rem; }
+.result-score { font-size: .74rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+.result-path { font-size: .78rem; color: var(--muted); }
+.result-excerpt { font-size: .82rem; color: var(--text-2); line-height: 1.55;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#search-empty { color: var(--muted); text-align: center; padding: 40px 0; }
+
+/* ── Help overlay ────────────────────────────────────────────────────────── */
+#help-overlay {
+  display: none; position: fixed; inset: 0; z-index: 100;
+  background: rgba(0,0,0,.7); backdrop-filter: blur(8px);
+  align-items: center; justify-content: center;
+}
+#help-overlay.open { display: flex; }
+#help-box {
+  background: var(--gloss), var(--surface-2);
+  border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  padding: 28px 32px; max-width: 440px; width: 90%;
+  box-shadow: var(--shadow-pop);
+}
+#help-box h3 { font-size: .95rem; color: var(--text); margin-bottom: 18px; letter-spacing: -.01em; font-weight: 600; }
+.shortcut-list { display: flex; flex-direction: column; gap: 10px; }
+.shortcut-row { display: flex; align-items: center; gap: 14px; font-size: .88rem; }
+.shortcut-key { min-width: 90px; display: flex; gap: 4px; flex-wrap: wrap; }
+.shortcut-key kbd {
+  background: rgba(0,0,0,.4); border: 1px solid var(--border-2); border-radius: 5px;
+  padding: 2px 7px; font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: .78rem; color: var(--text);
+}
+.shortcut-desc { color: var(--text-2); }
+#help-close { margin-top: 22px; font-size: .78rem; color: var(--muted); text-align: center; cursor: pointer; }
+#help-close:hover { color: var(--text); }
+
+/* ── Toast ───────────────────────────────────────────────────────────────── */
+#toast {
+  position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%) translateY(80px);
+  background: var(--gloss), var(--surface-3);
+  border: 1px solid var(--border-2); border-radius: var(--radius-md);
+  padding: 10px 18px; font-size: .84rem; color: var(--text);
+  box-shadow: var(--shadow-pop);
+  transition: transform .25s, opacity .25s; opacity: 0; z-index: 200;
+}
+#toast.visible { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+/* ── Subtle loading bar top ──────────────────────────────────────────────── */
+#global-loader {
+  position: fixed; top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0; transform: translateX(-100%);
+  transition: opacity .2s;
+  z-index: 50;
+}
+#global-loader.visible { opacity: 1; animation: loader 1.3s ease-in-out infinite; }
+@keyframes loader { to { transform: translateX(100%); } }
+</style>
+</head>
+<body>
+
+<div id="global-loader"></div>
+
+<!-- Top bar -->
+<div id="topbar">
+  <span id="logo"><span class="dot"></span>black hole</span>
+  <div id="nav">
+    <button class="nav-btn active" data-view="queue" onclick="switchView('queue')">Queue</button>
+    <button class="nav-btn" data-view="search" onclick="switchView('search')">Search</button>
+  </div>
+  <div id="ingest-status-bar"></div>
+  <div id="stats">
+    <span class="stat-item"><span class="stat-dot pending"></span><span class="stat-count" id="stat-pending">–</span> pending</span>
+    <span class="stat-item"><span class="stat-dot approved"></span><span class="stat-count" id="stat-approved">–</span> approved</span>
+    <span class="stat-item"><span class="stat-dot rejected"></span><span class="stat-count" id="stat-rejected">–</span> rejected</span>
+  </div>
+  <button id="btn-logout" onclick="logout()">Log out</button>
+</div>
+
+<div id="app">
+
+  <!-- ── Queue view ── -->
+  <div id="queue-view" class="view active">
+    <div id="queue-main">
+
+      <!-- Ingest panel -->
+      <div id="ingest-panel">
+        <div class="ip-top">
+          <span class="ip-phase" id="ingest-phase-label">Working…</span>
+          <button class="ip-stop" id="btn-stop-ingest" onclick="cancelIngest()">Stop</button>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="ingest-counts">
+          <span>Crawled <b id="ic-total">0</b></span>
+          <span>Extracted <b id="ic-extracted">0</b></span>
+          <span>Classified <b id="ic-classified">0</b></span>
+          <span class="cost">Cost <b id="ic-cost">$0.00</b></span>
+        </div>
+      </div>
+
+      <!-- Setup -->
+      <div id="setup-banner">
+
+        <!-- Stage 1: connect -->
+        <div class="setup-card" id="setup-connect">
+          <div class="setup-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <path d="M12 2v20M2 12h20" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h2>Welcome to black hole</h2>
+          <p class="lede">Connect your Google Drive to let Black Hole index, classify, and search your old digital notes.</p>
+          <div class="actions">
+            <button class="btn btn-primary" onclick="connectDrive()">Connect Google Drive</button>
+          </div>
+        </div>
+
+        <!-- Stage 2: folder picker -->
+        <div class="setup-card" id="setup-folders">
+          <div class="setup-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <h2>Choose folders to include</h2>
+          <p class="lede">Only files inside selected folders (and their subfolders) will be scanned. Listing is free — no AI calls yet.</p>
+          <div id="folder-picker">
+            <div class="fp-header">
+              <span>Top-level folders</span>
+              <span class="fp-count"><span id="fp-selected">0</span> selected</span>
+            </div>
+            <div class="fp-list" id="fp-list">
+              <div style="padding:28px 16px;text-align:center;color:var(--muted);font-size:.85rem">Loading your Drive folders…</div>
+            </div>
+            <div class="fp-footer">
+              <button class="fp-select-all" onclick="toggleAllFolders()">Select all</button>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-ghost" onclick="connectDrive()">Reconnect Drive</button>
+                <button class="btn btn-primary" id="btn-scan" onclick="startCrawl()" disabled>Scan selected</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stage 3: estimate -->
+        <div class="setup-card" id="setup-estimate">
+          <div class="setup-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h2>Review cost estimate</h2>
+          <p class="lede">Processing calls the Gemini API for embeddings and classification. Nothing runs until you confirm.</p>
+          <div id="estimate-summary"></div>
+          <div id="estimate-breakdown"></div>
+          <p class="est-footnote">Estimate uses text-embedding-004 at $0.025 / 1M input tokens and gemini-2.5-flash at $0.30 input / $0.40 output per 1M tokens. Actual cost may vary with content.</p>
+          <div class="actions">
+            <button class="btn btn-ghost" onclick="showSetupStage('folders')">Back to folders</button>
+            <button class="btn btn-primary" onclick="startProcess()">Process files</button>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Card -->
+      <div id="card">
+        <div class="card-header">
+          <div class="card-badge" id="card-badge"></div>
+          <div class="card-title-block">
+            <div class="card-title" id="card-title"></div>
+            <div class="card-path" id="card-path"></div>
+            <div class="card-confidence" id="card-confidence"></div>
+          </div>
+        </div>
+        <div class="card-summary" id="card-summary"></div>
+        <div class="card-meta" id="card-meta"></div>
+        <div class="card-excerpt" id="card-excerpt" onclick="toggleExcerpt()"></div>
+        <div class="excerpt-hint">Press <kbd class="key-hint">Space</kbd> or click to expand</div>
+        <div id="card-actions">
+          <button class="action-btn approve" onclick="approve()">
+            <span class="key-hint">A</span> Approve
+          </button>
+          <button class="action-btn reject" onclick="reject()">
+            <span class="key-hint">R</span> Reject
+          </button>
+          <button class="action-btn" onclick="toggleRefine()">
+            <span class="key-hint">F</span> Refine
+          </button>
+          <button class="action-btn" onclick="snooze()">
+            <span class="key-hint">S</span> Snooze
+          </button>
+          <button class="action-btn" onclick="showHelp()" style="padding:8px 10px">
+            <span class="key-hint">?</span>
+          </button>
+          <span id="action-feedback"></span>
+        </div>
+        <div id="refine-panel">
+          <label>Tell me what's wrong with this classification:</label>
+          <textarea id="refine-input" placeholder="e.g. this is a person profile, not a meeting note"></textarea>
+          <div id="refine-actions">
+            <button class="btn btn-primary" onclick="submitRefine()">Reclassify</button>
+            <button class="btn btn-secondary" onclick="toggleRefine()">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty state -->
+      <div id="card-empty">
+        <h2>Queue is clear</h2>
+        <p style="color:var(--muted)">No pending suggestions. Run processing again or check snoozed items.</p>
+        <button class="btn btn-secondary" onclick="startProcess()">Re-run processing</button>
+      </div>
+
+    </div>
+
+    <!-- Sidebar -->
+    <div id="queue-sidebar">
+      <h3>Similar docs</h3>
+      <div id="similar-list"><span style="color:var(--muted);font-size:.8rem">No similar docs found</span></div>
+    </div>
+  </div>
+
+  <!-- ── Search view ── -->
+  <div id="search-view" class="view">
+    <div id="search-box">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <input id="search-input" placeholder="Semantic search across your archive…" autocomplete="off"
+        oninput="onSearchInput(this.value)">
+    </div>
+    <div id="search-results"><p id="search-empty" style="display:none">No results found.</p></div>
+  </div>
+
+</div>
+
+<!-- Help overlay -->
+<div id="help-overlay" onclick="hideHelp()">
+  <div id="help-box" onclick="event.stopPropagation()">
+    <h3>Keyboard shortcuts</h3>
+    <div class="shortcut-list">
+      <div class="shortcut-row"><div class="shortcut-key"><kbd>A</kbd><kbd>↵</kbd></div><div class="shortcut-desc">Approve — push to Gloss or Comms</div></div>
+      <div class="shortcut-row"><div class="shortcut-key"><kbd>R</kbd></div><div class="shortcut-desc">Reject</div></div>
+      <div class="shortcut-row"><div class="shortcut-key"><kbd>F</kbd></div><div class="shortcut-desc">Refine — give AI feedback, reclassify</div></div>
+      <div class="shortcut-row"><div class="shortcut-key"><kbd>S</kbd></div><div class="shortcut-desc">Snooze — move to end of queue</div></div>
+      <div class="shortcut-row"><div class="shortcut-key"><kbd>Space</kbd></div><div class="shortcut-desc">Expand / collapse excerpt</div></div>
+      <div class="shortcut-row"><div class="shortcut-key"><kbd>Tab</kbd></div><div class="shortcut-desc">Switch Queue / Search</div></div>
+      <div class="shortcut-row"><div class="shortcut-key"><kbd>?</kbd></div><div class="shortcut-desc">Toggle this help</div></div>
+    </div>
+    <div id="help-close" onclick="hideHelp()">Press <kbd>?</kbd> or <kbd>Esc</kbd> to close</div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────────
+let currentSuggestion = null;
+let currentView = 'queue';
+let refineOpen = false;
+let searchTimer = null;
+let selectedFolderIds = new Set();
+let allFolders = [];
+let currentStage = null;
+let ingestRunning = false;
+
+// ── API ────────────────────────────────────────────────────────────────────────
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...opts.headers },
+    ...opts,
+  });
+  if (!res.ok && res.status === 401) { location.reload(); return null; }
+  return res.json();
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────────
+async function init() {
+  await refreshStatus();
+  await loadNextSuggestion();
+  setupKeyboard();
+  connectSSE();
+}
+
+async function refreshStatus() {
+  const data = await api('/api/status');
+  if (!data) return;
+  updateStats(data);
+  updateIngestUI(data);
+
+  if (!data.google || !data.google.connected) {
+    showSetupStage('connect');
+  } else if (ingestRunning) {
+    hideSetup();
+  } else if (!data.crawl_complete || data.files_total === 0) {
+    showSetupStage('folders');
+    loadFolders();
+  } else if (data.files_classified === 0) {
+    showSetupStage('estimate');
+    showEstimate();
+  } else {
+    hideSetup();
+  }
+}
+
+function updateStats(data) {
+  el('stat-pending').textContent   = data.suggestions_pending  ?? '–';
+  el('stat-approved').textContent  = data.suggestions_approved ?? '–';
+  el('stat-rejected').textContent  = data.suggestions_rejected ?? '–';
+}
+
+function updateIngestUI(data) {
+  ingestRunning = !!(data.ingest_running || data.ingest?.running);
+  if (ingestRunning) {
+    el('ingest-panel').classList.add('visible');
+    el('ingest-status-bar').innerHTML = '<span class="spinner"></span><span>Working…</span>';
+  } else {
+    el('ingest-panel').classList.remove('visible');
+    el('ingest-status-bar').textContent = '';
+  }
+  const total = data.files_total || 0;
+  const extracted = data.files_extracted || 0;
+  const classified = data.files_classified || 0;
+  el('ic-total').textContent = total.toLocaleString();
+  el('ic-extracted').textContent = extracted.toLocaleString();
+  el('ic-classified').textContent = classified.toLocaleString();
+  if (total > 0) {
+    el('progress-fill').style.width = Math.round((classified / total) * 100) + '%';
+    el('progress-fill').classList.remove('indeterminate');
+  }
+}
+
+function formatUsd(n) {
+  if (n == null || isNaN(n)) return '$0.00';
+  if (n < 0.01) return '$' + n.toFixed(4);
+  if (n < 1)    return '$' + n.toFixed(3);
+  return '$' + n.toFixed(2);
+}
+
+function mimeLabel(mime) {
+  const m = {
+    'application/vnd.google-apps.document':     'Google Docs',
+    'application/vnd.google-apps.spreadsheet':  'Google Sheets',
+    'application/vnd.google-apps.presentation': 'Google Slides',
+    'application/pdf':                          'PDFs',
+    'text/plain':                               'Plain text',
+    'text/markdown':                            'Markdown',
+  };
+  return m[mime] || mime;
+}
+
+// ── SSE ────────────────────────────────────────────────────────────────────────
+function connectSSE() {
+  const es = new EventSource('/api/ingest/status');
+  es.addEventListener('init', e => {
+    const d = JSON.parse(e.data);
+    updateStats(d);
+    updateIngestUI({ ingest_running: d.ingest_running, ...d });
+  });
+  es.addEventListener('phase', e => {
+    const d = JSON.parse(e.data);
+    el('ingest-phase-label').textContent = d.message;
+    el('ingest-panel').classList.add('visible');
+    el('ingest-status-bar').innerHTML = '<span class="spinner"></span><span>' + esc(d.message) + '</span>';
+
+    if (d.phase === 'crawl' && !d.done) {
+      // Indeterminate until we know total
+      el('progress-fill').classList.add('indeterminate');
+    }
+
+    if (d.done && d.phase === 'crawl') {
+      setTimeout(() => {
+        el('ingest-panel').classList.remove('visible');
+        el('ingest-status-bar').textContent = '';
+        refreshStatus();
+      }, 700);
+    } else if (d.done) {
+      setTimeout(() => {
+        el('ingest-panel').classList.remove('visible');
+        el('ingest-status-bar').textContent = '';
+        refreshStatus();
+        loadNextSuggestion();
+      }, 1500);
+    }
+  });
+  es.addEventListener('progress', e => {
+    const d = JSON.parse(e.data);
+    if (d.files_crawled != null) el('ic-total').textContent = d.files_crawled.toLocaleString();
+    if (d.files_extracted != null) el('ic-extracted').textContent = d.files_extracted.toLocaleString();
+    if (d.files_classified != null) {
+      el('ic-classified').textContent = d.files_classified.toLocaleString();
+      const total = parseInt(String(el('ic-total').textContent).replace(/,/g,'')) || 1;
+      el('progress-fill').style.width = Math.round((d.files_classified / total) * 100) + '%';
+      el('progress-fill').classList.remove('indeterminate');
+    }
+    if (d.actual_cost != null) el('ic-cost').textContent = formatUsd(d.actual_cost);
+  });
+  es.addEventListener('done', e => {
+    const d = JSON.parse(e.data);
+    updateStats(d);
+    loadNextSuggestion();
+  });
+  es.addEventListener('error', () => { /* reconnects */ });
+}
+
+// ── Setup stages ───────────────────────────────────────────────────────────────
+function showSetupStage(stage) {
+  currentStage = stage;
+  hideCard();
+  el('setup-banner').style.display = 'flex';
+  ['connect','folders','estimate'].forEach(s => {
+    el(`setup-${s}`).classList.toggle('active', s === stage);
+  });
+}
+function hideSetup() {
+  el('setup-banner').style.display = 'none';
+  currentStage = null;
+}
+
+function connectDrive() { location.href = '/api/google/connect'; }
+
+// ── Folder picker ──────────────────────────────────────────────────────────────
+async function loadFolders() {
+  const data = await api('/api/google/folders');
+  if (!data) return;
+  allFolders = data.folders || [];
+  selectedFolderIds = new Set();
+  renderFolders();
+}
+
+function renderFolders() {
+  const list = el('fp-list');
+  if (!allFolders.length) {
+    list.innerHTML = '<div style="padding:28px 16px;text-align:center;color:var(--muted);font-size:.85rem">No folders found at the root of your Drive.</div>';
+    return;
+  }
+  list.innerHTML = allFolders.map(f => {
+    const sel = selectedFolderIds.has(f.id);
+    const date = f.modifiedTime ? new Date(f.modifiedTime).toLocaleDateString() : '';
+    return `
+      <div class="fp-item ${sel ? 'selected' : ''}" onclick="toggleFolder('${esc(f.id)}')">
+        <div class="fp-checkbox">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+            <polyline points="20 6 9 17 4 12"/>
+          </svg>
+        </div>
+        <svg class="fp-folder-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+        </svg>
+        <span class="fp-name">${esc(f.name)}</span>
+        <span class="fp-meta">${esc(date)}</span>
+      </div>
+    `;
+  }).join('');
+  updateFolderCount();
+}
+
+function toggleFolder(id) {
+  if (selectedFolderIds.has(id)) selectedFolderIds.delete(id);
+  else selectedFolderIds.add(id);
+  renderFolders();
+}
+
+function toggleAllFolders() {
+  if (selectedFolderIds.size === allFolders.length) {
+    selectedFolderIds.clear();
+  } else {
+    selectedFolderIds = new Set(allFolders.map(f => f.id));
+  }
+  renderFolders();
+}
+
+function updateFolderCount() {
+  el('fp-selected').textContent = selectedFolderIds.size;
+  el('btn-scan').disabled = selectedFolderIds.size === 0;
+}
+
+// ── Crawl / Process / Cancel ───────────────────────────────────────────────────
+async function startCrawl() {
+  if (selectedFolderIds.size === 0) return;
+  hideSetup();
+  el('ingest-panel').classList.add('visible');
+  el('ingest-phase-label').textContent = 'Starting crawl…';
+  el('progress-fill').classList.add('indeterminate');
+  await api('/api/ingest/crawl', {
+    method: 'POST',
+    body: JSON.stringify({ folder_ids: Array.from(selectedFolderIds) }),
+  });
+}
+
+async function startProcess() {
+  hideSetup();
+  el('ingest-panel').classList.add('visible');
+  el('ic-cost').textContent = '$0.00';
+  el('ingest-phase-label').textContent = 'Starting…';
+  el('progress-fill').style.width = '0%';
+  el('progress-fill').classList.add('indeterminate');
+  await api('/api/ingest/process', { method: 'POST' });
+}
+
+async function cancelIngest() {
+  el('btn-stop-ingest').disabled = true;
+  el('btn-stop-ingest').textContent = 'Stopping…';
+  await api('/api/ingest/cancel', { method: 'POST' });
+  setTimeout(() => {
+    el('btn-stop-ingest').disabled = false;
+    el('btn-stop-ingest').textContent = 'Stop';
+  }, 1500);
+}
+
+// ── Estimate ───────────────────────────────────────────────────────────────────
+async function showEstimate() {
+  const data = await api('/api/ingest/estimate');
+  if (!data) return;
+  el('estimate-summary').innerHTML = `
+    <div class="est-big">${formatUsd(data.total_cost)}</div>
+    <div class="est-label">
+      to process ${data.files_processable.toLocaleString()} files
+      ${data.files_skipped ? ` · ${data.files_skipped.toLocaleString()} skipped (unsupported)` : ''}
+    </div>
+    <div class="est-row"><span class="est-name">Embeddings</span><span class="est-val">${formatUsd(data.embed_cost)}</span></div>
+    <div class="est-row"><span class="est-name">Classification input</span><span class="est-val">${formatUsd(data.classify_input_cost)}</span></div>
+    <div class="est-row"><span class="est-name">Classification output</span><span class="est-val">${formatUsd(data.classify_output_cost)}</span></div>
+  `;
+  const bd = el('estimate-breakdown');
+  if (data.breakdown?.length) {
+    bd.innerHTML = '<h4>By file type</h4>' + data.breakdown.map(b => `
+      <div class="bd-row">
+        <span class="bd-mime">${esc(mimeLabel(b.mime_type))}</span>
+        <span class="bd-count">${b.count.toLocaleString()} files</span>
+        <span class="bd-cost">${formatUsd(b.est_cost)}</span>
+      </div>
+    `).join('');
+    bd.style.display = 'block';
+  } else {
+    bd.style.display = 'none';
+  }
+}
+
+// ── Card rendering ─────────────────────────────────────────────────────────────
+async function loadNextSuggestion() {
+  const data = await api('/api/suggestions/next');
+  if (!data) return;
+  currentSuggestion = data.suggestion;
+  if (!currentSuggestion) {
+    if (!currentStage) showEmptyState();
+  } else {
+    hideSetup();
+    renderCard(currentSuggestion);
+    loadSimilar(currentSuggestion.id);
+  }
+}
+
+function renderCard(s) {
+  hideSetup();
+  el('card-empty').style.display = 'none';
+  el('card').style.display = 'flex';
+
+  const b = el('card-badge');
+  b.className = `card-badge badge-${s.destination}`;
+  b.textContent = destLabel(s.destination);
+
+  el('card-title').textContent = s.name || 'Untitled';
+  const pathEl = el('card-path');
+  if (s.web_view_link) {
+    pathEl.innerHTML = `<a href="${esc(s.web_view_link)}" target="_blank" rel="noopener">${esc(s.drive_path || '(root)')}</a>`;
+  } else {
+    pathEl.textContent = s.drive_path || '(root)';
+  }
+
+  const conf = typeof s.confidence === 'number' ? s.confidence : 0;
+  const pct = Math.round(conf * 100);
+  el('card-confidence').innerHTML =
+    `<span class="conf-bar"><span class="conf-fill" style="width:${pct}%"></span></span>${pct}% confidence`;
+
+  el('card-summary').textContent = s.summary || '';
+
+  const meta = typeof s.metadata === 'object' ? s.metadata : {};
+  const metaEl = el('card-meta');
+  metaEl.innerHTML = '';
+  if (meta.people?.length) {
+    for (const p of meta.people.slice(0, 5)) {
+      metaEl.insertAdjacentHTML('beforeend', `<span class="meta-tag">👤 ${esc(p)}</span>`);
+    }
+  }
+  if (meta.topics?.length) {
+    for (const t of meta.topics.slice(0, 4)) {
+      metaEl.insertAdjacentHTML('beforeend', `<span class="meta-tag">${esc(t)}</span>`);
+    }
+  }
+  if (meta.date_hint) {
+    metaEl.insertAdjacentHTML('beforeend', `<span class="meta-tag">📅 ${esc(meta.date_hint)}</span>`);
+  }
+
+  const excerptEl = el('card-excerpt');
+  excerptEl.textContent = s.excerpt || '(no content preview)';
+  excerptEl.classList.remove('expanded');
+  closeRefine();
+}
+
+function showEmptyState() {
+  el('card').style.display = 'none';
+  el('card-empty').style.display = 'flex';
+  el('similar-list').innerHTML = '<span style="color:var(--muted);font-size:.8rem">Nothing to show</span>';
+}
+
+function hideCard() {
+  el('card').style.display = 'none';
+  el('card-empty').style.display = 'none';
+}
+
+async function loadSimilar(suggestionId) {
+  const data = await api(`/api/suggestions/${suggestionId}/similar`);
+  const listEl = el('similar-list');
+  if (!data || !data.similar || data.similar.length === 0) {
+    listEl.innerHTML = '<span style="color:var(--muted);font-size:.8rem">No similar docs found</span>';
+    return;
+  }
+  listEl.innerHTML = data.similar.map(s => `
+    <div class="similar-item">
+      <div class="sim-name">${esc(s.name)}</div>
+      <div class="sim-path">${esc(s.drive_path || '(root)')}</div>
+    </div>
+  `).join('');
+}
+
+// ── Actions ────────────────────────────────────────────────────────────────────
+async function approve() {
+  if (!currentSuggestion) return;
+  showFeedback('Pushing…');
+  const data = await api(`/api/suggestions/${currentSuggestion.id}/approve`, { method: 'POST' });
+  if (!data) return;
+  if (data.error) {
+    toast(`Error: ${data.error}`, true);
+  } else {
+    toast(`Approved → ${destLabel(currentSuggestion.destination)}`);
+    await refreshStatus();
+    await loadNextSuggestion();
+  }
+  clearFeedback();
+}
+
+async function reject() {
+  if (!currentSuggestion) return;
+  await api(`/api/suggestions/${currentSuggestion.id}/reject`, { method: 'POST' });
+  toast('Rejected');
+  await refreshStatus();
+  await loadNextSuggestion();
+}
+
+async function snooze() {
+  if (!currentSuggestion) return;
+  await api(`/api/suggestions/${currentSuggestion.id}/snooze`, { method: 'POST' });
+  toast('Snoozed');
+  await loadNextSuggestion();
+}
+
+function toggleRefine() { refineOpen ? closeRefine() : openRefine(); }
+function openRefine() { refineOpen = true; el('refine-panel').classList.add('open'); el('refine-input').focus(); }
+function closeRefine() { refineOpen = false; el('refine-panel').classList.remove('open'); el('refine-input').value = ''; }
+
+async function submitRefine() {
+  const notes = el('refine-input').value.trim();
+  if (!notes || !currentSuggestion) return;
+  showFeedback('Reclassifying…');
+  const data = await api(`/api/suggestions/${currentSuggestion.id}/refine`, {
+    method: 'POST',
+    body: JSON.stringify({ notes }),
+  });
+  clearFeedback();
+  if (!data || data.error) { toast(data?.error || 'Error', true); return; }
+  currentSuggestion = data.suggestion;
+  renderCard({ ...data.suggestion, excerpt: el('card-excerpt').textContent });
+  closeRefine();
+  toast('Reclassified');
+}
+
+function toggleExcerpt() { el('card-excerpt').classList.toggle('expanded'); }
+
+function showFeedback(msg) { const f = el('action-feedback'); f.textContent = msg; f.classList.add('show'); }
+function clearFeedback() { el('action-feedback').classList.remove('show'); }
+
+// ── Search ─────────────────────────────────────────────────────────────────────
+function onSearchInput(val) {
+  clearTimeout(searchTimer);
+  if (!val.trim()) { el('search-results').innerHTML = ''; return; }
+  searchTimer = setTimeout(() => doSearch(val.trim()), 350);
+}
+
+async function doSearch(q) {
+  const data = await api(`/api/search?q=${encodeURIComponent(q)}&k=20`);
+  const container = el('search-results');
+  if (!data || !data.results || data.results.length === 0) {
+    container.innerHTML = '<p id="search-empty" style="color:var(--muted);text-align:center;padding:40px 0">No results found.</p>';
+    return;
+  }
+  container.innerHTML = data.results.map(r => `
+    <a class="result-card" href="${esc(r.web_view_link || '#')}" target="_blank" rel="noopener">
+      <div class="result-header">
+        <span class="result-name">${esc(r.name)}</span>
+        <span class="result-score">${Math.round((1 - (r.distance || 0)) * 100)}% match</span>
+      </div>
+      <div class="result-path">${esc(r.drive_path || '(root)')}</div>
+      <div class="result-excerpt">${esc(r.content || '')}</div>
+    </a>
+  `).join('');
+}
+
+// ── View switching ────────────────────────────────────────────────────────────
+function switchView(view) {
+  currentView = view;
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  el(`${view}-view`).classList.add('active');
+  document.querySelector(`[data-view="${view}"]`).classList.add('active');
+  if (view === 'search') el('search-input').focus();
+}
+
+// ── Keyboard ───────────────────────────────────────────────────────────────────
+function setupKeyboard() {
+  document.addEventListener('keydown', e => {
+    const tag = document.activeElement.tagName;
+    const editing = tag === 'INPUT' || tag === 'TEXTAREA';
+
+    if (e.key === 'Escape') {
+      if (refineOpen) { closeRefine(); return; }
+      if (el('help-overlay').classList.contains('open')) { hideHelp(); return; }
+      return;
+    }
+    if (e.key === '?') { showHelp(); return; }
+    if (e.key === 'Tab' && !e.shiftKey && !editing) {
+      e.preventDefault();
+      switchView(currentView === 'queue' ? 'search' : 'queue');
+      return;
+    }
+    if (currentView === 'search' || editing) return;
+    if (!currentSuggestion) return;
+
+    switch (e.key) {
+      case 'a': case 'A': approve(); break;
+      case 'Enter': if (!refineOpen) approve(); break;
+      case 'r': case 'R': reject(); break;
+      case 'f': case 'F': toggleRefine(); break;
+      case 's': case 'S': snooze(); break;
+      case ' ': e.preventDefault(); toggleExcerpt(); break;
+    }
+  });
+}
+
+// ── Help ───────────────────────────────────────────────────────────────────────
+function showHelp() { el('help-overlay').classList.add('open'); }
+function hideHelp() { el('help-overlay').classList.remove('open'); }
+
+// ── Auth ───────────────────────────────────────────────────────────────────────
+async function logout() {
+  await api('/api/logout', { method: 'POST' });
+  location.href = '/login';
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
+function el(id) { return document.getElementById(id); }
+function esc(str) {
+  if (str == null) return '';
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function destLabel(d) {
+  const labels = {
+    gloss_artifact_done: 'Artifact (done)',
+    gloss_artifact_wip:  'Artifact (WIP)',
+    gloss_reference:     'Reference',
+    comms_person:        'Person',
+    comms_meeting:       'Meeting',
+    skip:                'Skip',
+  };
+  return labels[d] || d;
+}
+
+let toastTimer = null;
+function toast(msg, isError = false) {
+  const t = el('toast');
+  t.textContent = msg;
+  t.style.color = isError ? 'var(--red)' : 'var(--text)';
+  t.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('visible'), 2800);
+}
+
+// ── Boot ───────────────────────────────────────────────────────────────────────
+init();
+</script>
+</body>
+</html>

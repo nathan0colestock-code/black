@@ -1,0 +1,350 @@
+require('dotenv').config();
+const express = require('express');
+const path = require('path');
+const crypto = require('crypto');
+const helmet = require('helmet');
+
+const db = require('./db');
+const google = require('./google');
+const ai = require('./ai');
+const ingest = require('./ingest');
+const gloss = require('./gloss');
+const comms = require('./comms');
+
+const app = express();
+const PORT = parseInt(process.env.PORT || '3749', 10);
+
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json());
+
+// ── Auth ─────────────────────────────────────────────────────────────────────
+
+const IS_PROD = process.env.NODE_ENV === 'production';
+let AUTH_PASSWORD = process.env.AUTH_PASSWORD;
+let SESSION_SECRET = process.env.SESSION_SECRET;
+const AUTH_ENABLED = IS_PROD || !!AUTH_PASSWORD;
+
+if (IS_PROD) {
+  if (!AUTH_PASSWORD || !SESSION_SECRET) {
+    console.error('[auth] AUTH_PASSWORD and SESSION_SECRET must be set in production.');
+    process.exit(1);
+  }
+} else {
+  if (!SESSION_SECRET) { SESSION_SECRET = 'dev'; console.warn('\x1b[33m[auth] SESSION_SECRET unset — using dev fallback\x1b[0m'); }
+  if (!AUTH_ENABLED) console.warn('\x1b[33m[auth] AUTH_PASSWORD unset — auth disabled for local dev\x1b[0m');
+}
+
+const AUTH_BYPASS = new Set(['/login', '/api/login', '/api/logout', '/api/health', '/api/google/oauth-callback']);
+
+const COOKIE_NAME = 'bh_session';
+
+function sign(val) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(val).digest('hex');
+}
+function makeToken() {
+  const val = crypto.randomBytes(24).toString('hex');
+  return `${val}.${sign(val)}`;
+}
+function verifyToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const dot = token.lastIndexOf('.');
+  if (dot < 0) return false;
+  const val = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const expected = sign(val);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function parseCookie(req) {
+  const raw = req.headers.cookie || '';
+  for (const part of raw.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === COOKIE_NAME) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
+
+function requireApiKey(req) {
+  const key = process.env.API_KEY;
+  if (!key) return false;
+  const auth = req.headers['authorization'];
+  const provided = (auth?.startsWith('Bearer ') ? auth.slice(7) : null) ?? req.headers['x-api-key'];
+  if (!provided) return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(key);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function requireAuth(req, res, next) {
+  if (!AUTH_ENABLED) return next();
+  if (AUTH_BYPASS.has(req.path)) return next();
+  if (req.path.startsWith('/api/') && requireApiKey(req)) return next();
+  if (verifyToken(parseCookie(req))) return next();
+  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'auth required' });
+  return res.redirect('/login');
+}
+
+app.use(requireAuth);
+
+// ── Static + login page ───────────────────────────────────────────────────────
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/login', (req, res) => {
+  res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>Black Hole — Login</title>
+<style>*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0a0a0a;color:#e0e0e0;font-family:system-ui,sans-serif;
+  display:flex;align-items:center;justify-content:center;min-height:100vh}
+form{display:flex;flex-direction:column;gap:12px;width:280px}
+h1{font-size:1.4rem;letter-spacing:.05em;color:#9b7fe8;text-align:center;margin-bottom:8px}
+input{background:#1a1a1a;border:1px solid #333;color:#e0e0e0;padding:10px 14px;
+  border-radius:6px;font-size:1rem;outline:none}
+input:focus{border-color:#9b7fe8}
+button{background:#9b7fe8;color:#0a0a0a;border:none;padding:10px;border-radius:6px;
+  font-size:1rem;font-weight:600;cursor:pointer}
+.err{color:#ff6b6b;font-size:.875rem;text-align:center}
+</style></head><body>
+<form method="POST" action="/api/login">
+  <h1>⚫ black hole</h1>
+  <input type="password" name="password" placeholder="password" autofocus>
+  <button type="submit">Enter</button>
+  ${req.query.err ? '<p class="err">Incorrect password</p>' : ''}
+</form>
+</body></html>`);
+});
+
+app.post('/api/login', (req, res) => {
+  const pw = typeof req.body?.password === 'string' ? req.body.password : '';
+  const a = Buffer.from(pw);
+  const b = Buffer.from(AUTH_PASSWORD || '');
+  const ok = AUTH_ENABLED && a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!ok) return res.redirect('/login?err=1');
+  const token = makeToken();
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/`);
+  return res.redirect('/');
+});
+
+app.post('/api/logout', (req, res) => {
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+  res.json({ ok: true });
+});
+
+// ── Health + status ───────────────────────────────────────────────────────────
+
+app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+app.get('/api/status', (req, res) => {
+  res.json({
+    google: google.status(),
+    ingest: { running: ingest.isRunning() },
+    ...db.getSyncStats(),
+  });
+});
+
+// ── Google OAuth ──────────────────────────────────────────────────────────────
+
+app.get('/api/google/status', (req, res) => res.json(google.status()));
+
+app.get('/api/google/connect', (req, res) => {
+  const url = google.buildAuthUrl(req);
+  if (url && typeof url === 'object' && url.enabled === false) {
+    return res.status(400).json(url);
+  }
+  res.redirect(url);
+});
+
+app.get('/api/google/oauth-callback', async (req, res) => {
+  const { code, error } = req.query;
+  if (error) return res.redirect(`/?error=${encodeURIComponent(error)}`);
+  if (!code) return res.redirect('/?error=no_code');
+  try {
+    await google.exchangeCode(code, req);
+    res.redirect('/?connected=1');
+  } catch (e) {
+    res.redirect(`/?error=${encodeURIComponent(e.message)}`);
+  }
+});
+
+app.delete('/api/google/disconnect', (req, res) => {
+  db.clearGoogleTokens();
+  res.json({ ok: true });
+});
+
+// ── Ingest ────────────────────────────────────────────────────────────────────
+
+app.post('/api/ingest/start', async (req, res) => {
+  const result = await ingest.run();
+  res.json(result);
+});
+
+app.post('/api/ingest/crawl', async (req, res) => {
+  const folderIds = Array.isArray(req.body?.folder_ids) ? req.body.folder_ids : null;
+  const result = await ingest.runCrawl(folderIds);
+  res.json(result);
+});
+
+app.post('/api/ingest/process', async (req, res) => {
+  const result = await ingest.runProcess();
+  res.json(result);
+});
+
+app.post('/api/ingest/cancel', (req, res) => {
+  res.json({ cancelled: ingest.cancel() });
+});
+
+app.get('/api/ingest/estimate', (req, res) => {
+  res.json(ingest.estimate());
+});
+
+app.get('/api/google/folders', async (req, res) => {
+  try {
+    const folders = await google.listTopLevelFolders();
+    res.json({ folders });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// SSE stream of ingest progress events
+app.get('/api/ingest/status', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+  res.write(`event: init\ndata: ${JSON.stringify(db.getSyncStats())}\n\n`);
+  ingest.addListener(res);
+});
+
+// ── Suggestions ───────────────────────────────────────────────────────────────
+
+app.get('/api/suggestions', (req, res) => {
+  const { status = 'pending', limit = 50, offset = 0 } = req.query;
+  const rows = db.getSuggestions({ status, limit: parseInt(limit), offset: parseInt(offset) });
+  const counts = db.getSuggestionCounts();
+  res.json({ suggestions: rows, counts });
+});
+
+app.get('/api/suggestions/next', (req, res) => {
+  const next = db.getNextPending();
+  if (!next) return res.json({ suggestion: null });
+  // Include excerpt from content
+  const file = db.getFile(next.file_id);
+  next.excerpt = file?.content?.slice(0, 800) || null;
+  res.json({ suggestion: next });
+});
+
+app.get('/api/suggestions/:id', (req, res) => {
+  const s = db.getSuggestionWithFile(parseInt(req.params.id));
+  if (!s) return res.status(404).json({ error: 'not found' });
+  res.json({ suggestion: s });
+});
+
+app.post('/api/suggestions/:id/approve', async (req, res) => {
+  const s = db.getSuggestionWithFile(parseInt(req.params.id));
+  if (!s) return res.status(404).json({ error: 'not found' });
+  if (s.status !== 'pending' && s.status !== 'snoozed') {
+    return res.status(400).json({ error: `suggestion is already ${s.status}` });
+  }
+  try {
+    let result;
+    if (s.destination.startsWith('gloss_')) {
+      result = await gloss.push(s);
+    } else if (s.destination.startsWith('comms_')) {
+      result = await comms.push(s);
+    } else {
+      return res.status(400).json({ error: `unknown destination: ${s.destination}` });
+    }
+    db.updateSuggestion(s.id, {
+      status: 'approved',
+      pushed_at: Math.floor(Date.now() / 1000),
+      push_result: JSON.stringify(result),
+    });
+    res.json({ ok: true, result });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
+app.post('/api/suggestions/:id/reject', (req, res) => {
+  const id = parseInt(req.params.id);
+  db.updateSuggestion(id, { status: 'rejected' });
+  res.json({ ok: true });
+});
+
+app.post('/api/suggestions/:id/snooze', (req, res) => {
+  const id = parseInt(req.params.id);
+  db.updateSuggestion(id, { status: 'snoozed' });
+  res.json({ ok: true });
+});
+
+app.post('/api/suggestions/:id/refine', async (req, res) => {
+  const id = parseInt(req.params.id);
+  const { notes } = req.body;
+  if (!notes) return res.status(400).json({ error: 'notes required' });
+  const s = db.getSuggestionWithFile(id);
+  if (!s) return res.status(404).json({ error: 'not found' });
+  try {
+    const result = await ai.reclassify(s, notes);
+    db.updateSuggestion(id, {
+      destination: result.destination,
+      confidence: result.confidence,
+      summary: result.summary,
+      metadata: JSON.stringify(result.metadata || {}),
+      refinement_notes: notes,
+      status: 'pending',
+    });
+    res.json({ ok: true, suggestion: db.getSuggestionWithFile(id) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Semantic search ───────────────────────────────────────────────────────────
+
+app.get('/api/search', async (req, res) => {
+  const { q, k = 20 } = req.query;
+  if (!q) return res.json({ results: [] });
+  try {
+    const embedding = await ai.embed(q);
+    const rows = db.semanticSearch(embedding, parseInt(k));
+    // Deduplicate by file_id, keeping best (lowest distance) match per file
+    const seen = new Map();
+    for (const row of rows) {
+      if (!seen.has(row.file_id) || seen.get(row.file_id).distance > row.distance) {
+        seen.set(row.file_id, row);
+      }
+    }
+    res.json({ results: Array.from(seen.values()) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Similar files to a given suggestion (for the sidebar)
+app.get('/api/suggestions/:id/similar', async (req, res) => {
+  const s = db.getSuggestionWithFile(parseInt(req.params.id));
+  if (!s) return res.status(404).json({ error: 'not found' });
+  if (!s.content) return res.json({ similar: [] });
+  try {
+    const embedding = await ai.embed(s.content.slice(0, 2000));
+    const similar = db.similarFiles(embedding, s.file_id, 3);
+    res.json({ similar });
+  } catch {
+    res.json({ similar: [] });
+  }
+});
+
+// ── Start ─────────────────────────────────────────────────────────────────────
+
+app.listen(PORT, '0.0.0.0', () => {
+  // Clear any stale ingest_running flag left by a previous crashed/killed process.
+  if (db.getSyncState('ingest_running') === '1') {
+    db.setSyncState('ingest_running', '0');
+    console.warn('\x1b[33m[warn] Cleared stale ingest_running flag from previous run\x1b[0m');
+  }
+  console.log(`\x1b[35m⚫ black hole\x1b[0m running at http://localhost:${PORT}`);
+  if (!process.env.GEMINI_API_KEY) console.warn('\x1b[33m[warn] GEMINI_API_KEY not set\x1b[0m');
+  if (google.isDisabled()) console.warn(`\x1b[33m[warn] Google Drive disabled: ${google.isDisabled()}\x1b[0m`);
+});

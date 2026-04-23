@@ -1,0 +1,124 @@
+const { GoogleGenAI } = require('@google/genai');
+
+const genai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+const EMBED_MODEL = 'text-embedding-004';
+const CLASSIFY_MODEL = 'gemini-2.5-flash';
+const EMBED_MAX_CHARS = 6000; // ~1500 tokens; text-embedding-004 max is 2048
+const CHUNK_SIZE = 1600;      // chars per chunk (~400 tokens)
+const CHUNK_OVERLAP = 200;    // chars of overlap between chunks
+
+// Split text into overlapping chunks.
+function chunkText(text) {
+  if (!text || text.length === 0) return [];
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    const end = Math.min(start + CHUNK_SIZE, text.length);
+    chunks.push(text.slice(start, end).trim());
+    if (end === text.length) break;
+    start += CHUNK_SIZE - CHUNK_OVERLAP;
+  }
+  return chunks.filter(c => c.length > 20);
+}
+
+// Embed a single text string. Returns a number[] (Float64 from Gemini).
+async function embed(text) {
+  const truncated = text.slice(0, EMBED_MAX_CHARS);
+  const response = await genai.models.embedContent({
+    model: EMBED_MODEL,
+    contents: truncated,
+  });
+  // SDK v0.14.x returns { embedding: { values } } or { embeddings: [{ values }] }
+  const values = response?.embedding?.values ?? response?.embeddings?.[0]?.values;
+  if (!values) throw new Error('Gemini embedContent returned no values');
+  return values;
+}
+
+// Embed multiple chunks with a delay between calls to respect rate limits.
+async function embedChunks(chunks, delayMs = 100) {
+  const results = [];
+  for (const chunk of chunks) {
+    results.push(await embed(chunk));
+    if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
+  }
+  return results;
+}
+
+const CLASSIFY_SYSTEM = `You classify old personal notes from Google Drive into one of six categories.
+Output only valid JSON — no markdown fences, no commentary.`;
+
+const DESTINATIONS = ['gloss_artifact_done', 'gloss_artifact_wip', 'gloss_reference', 'comms_person', 'comms_meeting', 'skip'];
+
+const CLASSIFY_PROMPT = (name, drivePath, content, priorResult = null, refinementNotes = null) => `
+You are classifying a personal digital note to decide where it belongs in a personal knowledge system.
+
+File name: ${name}
+Drive path: ${drivePath || '(root)'}
+Content (truncated to 3000 chars):
+---
+${content.slice(0, 3000)}
+---
+${priorResult ? `\nPrior classification: ${priorResult.destination} (confidence ${priorResult.confidence})\nUser feedback: ${refinementNotes}\n` : ''}
+Classify this file into exactly one destination:
+- gloss_artifact_done: a finished creative, professional, or intellectual work (essay, sermon, report, completed project, final letter)
+- gloss_artifact_wip: a draft, outline, unfinished project, or work-in-progress worth completing someday
+- gloss_reference: evergreen reference material you'd want to consult again (notes on a book, a reference sheet, a resource list, scripture study notes)
+- comms_person: notes, profiles, or accumulated information about a specific person or relationship
+- comms_meeting: meeting notes, conversation records, call logs, or session summaries
+- skip: junk, spam, near-duplicate, administrative cruft, or content not worth archiving (receipts, form confirmations, auto-generated files)
+
+Return JSON with this shape:
+{
+  "destination": "<one of the six values above>",
+  "confidence": <0.0–1.0>,
+  "summary": "<one paragraph, 2–4 sentences, describing what this document is and why you classified it this way>",
+  "metadata": {
+    "people": ["<names mentioned if any>"],
+    "topics": ["<key topics>"],
+    "date_hint": "<approximate date or date range if discernible, else null>"
+  }
+}`.trim();
+
+async function classify(file) {
+  const content = file.content || '';
+  if (!content.trim()) {
+    return { destination: 'skip', confidence: 1.0, summary: 'No extractable content.', metadata: {}, _usage: null };
+  }
+  const response = await genai.models.generateContent({
+    model: CLASSIFY_MODEL,
+    contents: [{ role: 'user', parts: [{ text: CLASSIFY_PROMPT(file.name, file.drive_path, content) }] }],
+    config: {
+      systemInstruction: CLASSIFY_SYSTEM,
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+      maxOutputTokens: 1024,
+    },
+  });
+  const raw = (response.text || '').trim();
+  const parsed = JSON.parse(raw.replace(/^```json\s*/i, '').replace(/```$/, ''));
+  if (!DESTINATIONS.includes(parsed.destination)) parsed.destination = 'skip';
+  parsed._usage = response.usageMetadata || null;
+  return parsed;
+}
+
+async function reclassify(file, refinementNotes) {
+  const content = file.content || '';
+  const priorResult = { destination: file.destination, confidence: file.confidence };
+  const response = await genai.models.generateContent({
+    model: CLASSIFY_MODEL,
+    contents: [{ role: 'user', parts: [{ text: CLASSIFY_PROMPT(file.name, file.drive_path, content, priorResult, refinementNotes) }] }],
+    config: {
+      systemInstruction: CLASSIFY_SYSTEM,
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+      maxOutputTokens: 1024,
+    },
+  });
+  const raw = (response.text || '').trim();
+  const parsed = JSON.parse(raw.replace(/^```json\s*/i, '').replace(/```$/, ''));
+  if (!DESTINATIONS.includes(parsed.destination)) parsed.destination = 'skip';
+  return parsed;
+}
+
+module.exports = { embed, embedChunks, chunkText, classify, reclassify };

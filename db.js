@@ -1,0 +1,360 @@
+const Database = require('better-sqlite3');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { serialize_float32 } = require('sqlite-vec');
+const sqliteVec = require('sqlite-vec');
+
+const rawDir = process.env.DATA_DIR || path.join(__dirname, 'data');
+const DATA_DIR = rawDir.startsWith('~')
+  ? path.join(os.homedir(), rawDir.slice(2))
+  : rawDir;
+const DB_PATH = path.join(DATA_DIR, 'black.db');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const db = new Database(DB_PATH);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+sqliteVec.load(db);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS google_tokens (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    access_token TEXT,
+    refresh_token TEXT,
+    expires_at TEXT,
+    scope TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS files (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    mime_type TEXT,
+    modified_at INTEGER,
+    size INTEGER,
+    drive_path TEXT,
+    web_view_link TEXT,
+    content TEXT,
+    extract_status TEXT DEFAULT 'pending',
+    indexed_at INTEGER,
+    created_at INTEGER DEFAULT (unixepoch())
+  );
+
+  CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    content TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file_id);
+
+  CREATE TABLE IF NOT EXISTS suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    status TEXT DEFAULT 'pending',
+    destination TEXT,
+    confidence REAL,
+    summary TEXT,
+    metadata TEXT,
+    refinement_notes TEXT,
+    pushed_at INTEGER,
+    push_result TEXT,
+    created_at INTEGER DEFAULT (unixepoch())
+  );
+  CREATE INDEX IF NOT EXISTS idx_suggestions_status ON suggestions(status);
+  CREATE INDEX IF NOT EXISTS idx_suggestions_file ON suggestions(file_id);
+
+  CREATE TABLE IF NOT EXISTS sync_state (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  );
+`);
+
+// vec0 virtual table can't use IF NOT EXISTS in all versions; guard with a query
+try {
+  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(
+    chunk_id INTEGER PRIMARY KEY,
+    embedding float[768]
+  )`);
+} catch (e) {
+  if (!e.message.includes('already exists')) throw e;
+}
+
+// ── Google tokens ────────────────────────────────────────────────────────────
+
+function getGoogleTokens() {
+  return db.prepare('SELECT * FROM google_tokens WHERE id = 1').get();
+}
+
+function saveGoogleTokens({ access_token, refresh_token, expires_at, scope }) {
+  db.prepare(`
+    INSERT INTO google_tokens(id, access_token, refresh_token, expires_at, scope, updated_at)
+    VALUES (1, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(id) DO UPDATE SET
+      access_token   = excluded.access_token,
+      refresh_token  = COALESCE(excluded.refresh_token, google_tokens.refresh_token),
+      expires_at     = excluded.expires_at,
+      scope          = excluded.scope,
+      updated_at     = excluded.updated_at
+  `).run(access_token, refresh_token, expires_at, scope);
+}
+
+function clearGoogleTokens() {
+  db.prepare('DELETE FROM google_tokens WHERE id = 1').run();
+}
+
+// ── Files ────────────────────────────────────────────────────────────────────
+
+function upsertFile(file) {
+  db.prepare(`
+    INSERT INTO files(id, name, mime_type, modified_at, size, drive_path, web_view_link)
+    VALUES (@id, @name, @mime_type, @modified_at, @size, @drive_path, @web_view_link)
+    ON CONFLICT(id) DO UPDATE SET
+      name          = excluded.name,
+      mime_type     = excluded.mime_type,
+      size          = excluded.size,
+      drive_path    = excluded.drive_path,
+      web_view_link = excluded.web_view_link,
+      -- If Drive says the file changed, requeue it for reprocessing.
+      modified_at    = excluded.modified_at,
+      extract_status = CASE
+        WHEN excluded.modified_at > files.modified_at THEN 'pending'
+        ELSE files.extract_status
+      END,
+      indexed_at = CASE
+        WHEN excluded.modified_at > files.modified_at THEN NULL
+        ELSE files.indexed_at
+      END
+  `).run(file);
+}
+
+const upsertFilesBatch = db.transaction((files) => {
+  for (const f of files) upsertFile(f);
+});
+
+function getFile(id) {
+  return db.prepare('SELECT * FROM files WHERE id = ?').get(id);
+}
+
+function getPendingFiles(limit = 50) {
+  return db.prepare(`
+    SELECT id, name, mime_type, size
+    FROM files WHERE extract_status = 'pending'
+    ORDER BY created_at LIMIT ?
+  `).all(limit);
+}
+
+function getUnindexedFiles(limit = 50) {
+  return db.prepare(`
+    SELECT id FROM files
+    WHERE extract_status = 'done' AND indexed_at IS NULL
+    LIMIT ?
+  `).all(limit);
+}
+
+function setFileContent(id, content, status) {
+  db.prepare('UPDATE files SET content = ?, extract_status = ? WHERE id = ?').run(content, status, id);
+}
+
+function setFileIndexed(id) {
+  db.prepare('UPDATE files SET indexed_at = unixepoch() WHERE id = ?').run(id);
+}
+
+function getFileCounts() {
+  return db.prepare(`
+    SELECT
+      COUNT(*) as total,
+      COUNT(CASE WHEN extract_status IN ('done','skipped') THEN 1 END) as extracted,
+      COUNT(CASE WHEN indexed_at IS NOT NULL THEN 1 END) as classified
+    FROM files
+  `).get();
+}
+
+// Group unindexed files by mime type with size sums — for cost estimation.
+function getUnindexedByMime() {
+  return db.prepare(`
+    SELECT mime_type, COUNT(*) as count, COALESCE(SUM(size), 0) as total_size
+    FROM files
+    WHERE indexed_at IS NULL
+    GROUP BY mime_type
+  `).all();
+}
+
+// ── Chunks + vectors ──────────────────────────────────────────────────────────
+
+function insertChunk(fileId, chunkIndex, content, embeddingValues) {
+  const info = db.prepare(
+    'INSERT INTO chunks(file_id, chunk_index, content) VALUES (?, ?, ?)'
+  ).run(fileId, chunkIndex, content);
+  const chunkId = info.lastInsertRowid;
+  const blob = serialize_float32(embeddingValues);
+  db.prepare('INSERT INTO vec_chunks(chunk_id, embedding) VALUES (?, ?)').run(chunkId, blob);
+  return chunkId;
+}
+
+const insertChunksBatch = db.transaction((fileId, chunks) => {
+  for (let i = 0; i < chunks.length; i++) {
+    insertChunk(fileId, i, chunks[i].content, chunks[i].embedding);
+  }
+});
+
+function clearChunks(fileId) {
+  const ids = db.prepare('SELECT id FROM chunks WHERE file_id = ?').all(fileId).map(r => r.id);
+  for (const id of ids) db.prepare('DELETE FROM vec_chunks WHERE chunk_id = ?').run(id);
+  db.prepare('DELETE FROM chunks WHERE file_id = ?').run(fileId);
+}
+
+function semanticSearch(queryEmbeddingValues, k = 20) {
+  const blob = serialize_float32(queryEmbeddingValues);
+  return db.prepare(`
+    SELECT v.chunk_id, v.distance, c.content, c.file_id,
+           f.name, f.drive_path, f.web_view_link, f.mime_type
+    FROM vec_chunks v
+    JOIN chunks c ON c.id = v.chunk_id
+    JOIN files f ON f.id = c.file_id
+    WHERE v.embedding MATCH ?
+    ORDER BY v.distance
+    LIMIT ?
+  `).all(blob, k);
+}
+
+function similarFiles(queryEmbeddingValues, excludeFileId, k = 3) {
+  const blob = serialize_float32(queryEmbeddingValues);
+  const rows = db.prepare(`
+    SELECT DISTINCT c.file_id, v.distance, f.name, f.drive_path
+    FROM vec_chunks v
+    JOIN chunks c ON c.id = v.chunk_id
+    JOIN files f ON f.id = c.file_id
+    WHERE v.embedding MATCH ?
+    AND c.file_id != ?
+    ORDER BY v.distance
+    LIMIT ?
+  `).all(blob, excludeFileId, k * 5);
+  const seen = new Set();
+  const result = [];
+  for (const row of rows) {
+    if (!seen.has(row.file_id) && result.length < k) {
+      seen.add(row.file_id);
+      result.push(row);
+    }
+  }
+  return result;
+}
+
+// ── Suggestions ───────────────────────────────────────────────────────────────
+
+function upsertSuggestion(fileId, data) {
+  const existing = db.prepare('SELECT id FROM suggestions WHERE file_id = ?').get(fileId);
+  if (existing) {
+    db.prepare(`
+      UPDATE suggestions
+      SET destination = ?, confidence = ?, summary = ?, metadata = ?, status = 'pending'
+      WHERE file_id = ?
+    `).run(data.destination, data.confidence, data.summary, JSON.stringify(data.metadata || {}), fileId);
+    return existing.id;
+  }
+  const info = db.prepare(`
+    INSERT INTO suggestions(file_id, destination, confidence, summary, metadata)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(fileId, data.destination, data.confidence, data.summary, JSON.stringify(data.metadata || {}));
+  return info.lastInsertRowid;
+}
+
+function getSuggestionWithFile(id) {
+  const s = db.prepare(`
+    SELECT s.*, f.name, f.drive_path, f.web_view_link, f.mime_type, f.content
+    FROM suggestions s
+    JOIN files f ON f.id = s.file_id
+    WHERE s.id = ?
+  `).get(id);
+  if (!s) return null;
+  if (s.metadata) try { s.metadata = JSON.parse(s.metadata); } catch {}
+  if (s.push_result) try { s.push_result = JSON.parse(s.push_result); } catch {}
+  return s;
+}
+
+function getNextPending() {
+  const s = db.prepare(`
+    SELECT s.id, s.file_id, s.destination, s.confidence, s.summary, s.metadata,
+           s.refinement_notes, f.name, f.drive_path, f.web_view_link, f.mime_type
+    FROM suggestions s
+    JOIN files f ON f.id = s.file_id
+    WHERE s.status = 'pending'
+    ORDER BY s.id
+    LIMIT 1
+  `).get();
+  if (!s) return null;
+  if (s.metadata) try { s.metadata = JSON.parse(s.metadata); } catch {}
+  return s;
+}
+
+function getSuggestions({ status = 'pending', limit = 50, offset = 0 } = {}) {
+  return db.prepare(`
+    SELECT s.id, s.file_id, s.status, s.destination, s.confidence, s.summary,
+           f.name, f.drive_path, f.web_view_link
+    FROM suggestions s
+    JOIN files f ON f.id = s.file_id
+    WHERE s.status = ?
+    ORDER BY s.id
+    LIMIT ? OFFSET ?
+  `).all(status, limit, offset);
+}
+
+function getSuggestionCounts() {
+  return db.prepare(`
+    SELECT
+      COUNT(CASE WHEN status = 'pending' THEN 1 END) as pending,
+      COUNT(CASE WHEN status = 'approved' THEN 1 END) as approved,
+      COUNT(CASE WHEN status = 'rejected' THEN 1 END) as rejected,
+      COUNT(CASE WHEN status = 'snoozed' THEN 1 END) as snoozed,
+      COUNT(*) as total
+    FROM suggestions
+  `).get();
+}
+
+function updateSuggestion(id, updates) {
+  const cols = Object.keys(updates);
+  const vals = Object.values(updates);
+  db.prepare(
+    `UPDATE suggestions SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`
+  ).run(...vals, id);
+}
+
+// ── Sync state ────────────────────────────────────────────────────────────────
+
+function getSyncState(key) {
+  const row = db.prepare('SELECT value FROM sync_state WHERE key = ?').get(key);
+  return row ? row.value : null;
+}
+
+function setSyncState(key, value) {
+  db.prepare('INSERT OR REPLACE INTO sync_state(key, value) VALUES (?, ?)').run(key, String(value));
+}
+
+function getSyncStats() {
+  const files = getFileCounts();
+  const suggestions = getSuggestionCounts();
+  return {
+    crawl_complete: getSyncState('crawl_complete') === '1',
+    ingest_running: getSyncState('ingest_running') === '1',
+    files_total: files.total,
+    files_extracted: files.extracted,
+    files_classified: files.classified,
+    suggestions_pending: suggestions.pending,
+    suggestions_approved: suggestions.approved,
+    suggestions_rejected: suggestions.rejected,
+    suggestions_snoozed: suggestions.snoozed,
+  };
+}
+
+module.exports = {
+  getGoogleTokens, saveGoogleTokens, clearGoogleTokens,
+  upsertFile, upsertFilesBatch, getFile, getPendingFiles, getUnindexedFiles,
+  setFileContent, setFileIndexed, getFileCounts, getUnindexedByMime,
+  insertChunk, insertChunksBatch, clearChunks, semanticSearch, similarFiles,
+  upsertSuggestion, getSuggestionWithFile, getNextPending, getSuggestions,
+  getSuggestionCounts, updateSuggestion,
+  getSyncState, setSyncState, getSyncStats,
+};

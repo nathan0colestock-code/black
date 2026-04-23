@@ -1,0 +1,11 @@
+node_modules/
+data/
+.env
+*.db
+*.db-*
+*.log
+.DS_Store
+gdrive-oauth.keys.json
+.env.local
+dist/
+build/

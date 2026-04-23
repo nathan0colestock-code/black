@@ -1,0 +1,6 @@
+.env
+data/
+.git/
+node_modules/
+*.md
+gdrive-oauth.keys.json
