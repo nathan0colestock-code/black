@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 const helmet = require('helmet');
 
@@ -10,6 +11,11 @@ const ai = require('./ai');
 const ingest = require('./ingest');
 const gloss = require('./gloss');
 const comms = require('./comms');
+
+let packageVersion = '0.0.0';
+try {
+  packageVersion = require('./package.json').version || '0.0.0';
+} catch {}
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3749', 10);
@@ -22,7 +28,9 @@ app.use(express.json());
 const IS_PROD = process.env.NODE_ENV === 'production';
 let AUTH_PASSWORD = process.env.AUTH_PASSWORD;
 let SESSION_SECRET = process.env.SESSION_SECRET;
-const AUTH_ENABLED = IS_PROD || !!AUTH_PASSWORD;
+// Auth is enforced whenever any credential (cookie password or API key) is
+// configured — so tests that only set API_KEY still get 401 without a token.
+const AUTH_ENABLED = IS_PROD || !!AUTH_PASSWORD || !!process.env.API_KEY || !!process.env.SUITE_API_KEY;
 
 if (IS_PROD) {
   if (!AUTH_PASSWORD || !SESSION_SECRET) {
@@ -66,14 +74,27 @@ function parseCookie(req) {
 }
 
 function requireApiKey(req) {
-  const key = process.env.API_KEY;
-  if (!key) return false;
+  // Accept either the app's own API_KEY or the shared SUITE_API_KEY so the
+  // suite-wide orchestrator can poll with a single credential.
+  const appKey   = process.env.API_KEY || null;
+  const suiteKey = process.env.SUITE_API_KEY || null;
+  if (!appKey && !suiteKey) return false;
   const auth = req.headers['authorization'];
   const provided = (auth?.startsWith('Bearer ') ? auth.slice(7) : null) ?? req.headers['x-api-key'];
   if (!provided) return false;
   const a = Buffer.from(String(provided));
-  const b = Buffer.from(key);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  for (const k of [appKey, suiteKey]) {
+    if (!k) continue;
+    const b = Buffer.from(k);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+  }
+  return false;
+}
+
+// Express middleware wrapper: requires bearer/x-api-key auth.
+function requireApiKeyMw(req, res, next) {
+  if (requireApiKey(req)) return next();
+  return res.status(401).json({ error: 'auth required' });
 }
 
 function requireAuth(req, res, next) {
@@ -133,13 +154,43 @@ app.post('/api/logout', (req, res) => {
 
 // ── Health + status ───────────────────────────────────────────────────────────
 
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+app.get('/api/health', (req, res) => res.json({ ok: true, now: Date.now() }));
+
+function safeNum(fn) {
+  try { const v = fn(); return typeof v === 'number' ? v : 0; } catch { return 0; }
+}
+function safeVal(fn, fallback = null) {
+  try { const v = fn(); return v == null ? fallback : v; } catch { return fallback; }
+}
 
 app.get('/api/status', (req, res) => {
+  const stats = safeVal(() => db.getSyncStats(), {}) || {};
+  const total_files    = safeNum(() => stats.files_total || 0);
+  const total_indexed  = safeNum(() => stats.files_classified || 0);
+  const ingest_running = !!(safeVal(() => ingest.isRunning(), false));
+  const last_ingest_at = safeVal(() => {
+    const v = db.getSyncState('last_ingest_at');
+    return v ? Number(v) || v : null;
+  }, null);
+
   res.json({
-    google: google.status(),
-    ingest: { running: ingest.isRunning() },
-    ...db.getSyncStats(),
+    app: 'black',
+    version: packageVersion,
+    ok: true,
+    uptime_seconds: Math.floor(process.uptime()),
+    metrics: {
+      total_files,
+      total_indexed,
+      ingest_running,
+      last_ingest_at,
+      suggestions_pending:  safeNum(() => stats.suggestions_pending  || 0),
+      suggestions_approved: safeNum(() => stats.suggestions_approved || 0),
+      suggestions_rejected: safeNum(() => stats.suggestions_rejected || 0),
+    },
+    // Legacy fields kept for the browser UI.
+    google: safeVal(() => google.status(), {}),
+    ingest: { running: ingest_running },
+    ...stats,
   });
 });
 
@@ -338,13 +389,17 @@ app.get('/api/suggestions/:id/similar', async (req, res) => {
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
-app.listen(PORT, '0.0.0.0', () => {
-  // Clear any stale ingest_running flag left by a previous crashed/killed process.
-  if (db.getSyncState('ingest_running') === '1') {
-    db.setSyncState('ingest_running', '0');
-    console.warn('\x1b[33m[warn] Cleared stale ingest_running flag from previous run\x1b[0m');
-  }
-  console.log(`\x1b[35m⚫ black hole\x1b[0m running at http://localhost:${PORT}`);
-  if (!process.env.GEMINI_API_KEY) console.warn('\x1b[33m[warn] GEMINI_API_KEY not set\x1b[0m');
-  if (google.isDisabled()) console.warn(`\x1b[33m[warn] Google Drive disabled: ${google.isDisabled()}\x1b[0m`);
-});
+if (require.main === module) {
+  app.listen(PORT, '0.0.0.0', () => {
+    // Clear any stale ingest_running flag left by a previous crashed/killed process.
+    if (db.getSyncState('ingest_running') === '1') {
+      db.setSyncState('ingest_running', '0');
+      console.warn('\x1b[33m[warn] Cleared stale ingest_running flag from previous run\x1b[0m');
+    }
+    console.log(`\x1b[35m⚫ black hole\x1b[0m running at http://localhost:${PORT}`);
+    if (!process.env.GEMINI_API_KEY) console.warn('\x1b[33m[warn] GEMINI_API_KEY not set\x1b[0m');
+    if (google.isDisabled()) console.warn(`\x1b[33m[warn] Google Drive disabled: ${google.isDisabled()}\x1b[0m`);
+  });
+}
+
+module.exports = { app };
