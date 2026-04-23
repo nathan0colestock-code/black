@@ -338,6 +338,16 @@ function upsertSuggestion(fileId, data) {
   return info.lastInsertRowid;
 }
 
+function getSuggestionByFileId(fileId) {
+  const s = db.prepare(`
+    SELECT * FROM suggestions WHERE file_id = ? ORDER BY id DESC LIMIT 1
+  `).get(fileId);
+  if (!s) return null;
+  if (s.metadata) try { s.metadata = JSON.parse(s.metadata); } catch {}
+  if (s.push_result) try { s.push_result = JSON.parse(s.push_result); } catch {}
+  return s;
+}
+
 function getSuggestionWithFile(id) {
   const s = db.prepare(`
     SELECT s.*, f.name, f.drive_path, f.web_view_link, f.mime_type, f.content
@@ -432,7 +442,7 @@ module.exports = {
   setFileContent, setFileIndexed, getFileCounts, getUnindexedByMime,
   insertChunk, insertChunksBatch, clearChunks, semanticSearch, similarFiles,
   listStaleChunks, countStaleChunks, updateChunkEmbedding, db,
-  upsertSuggestion, getSuggestionWithFile, getNextPending, getSuggestions,
+  upsertSuggestion, getSuggestionWithFile, getSuggestionByFileId, getNextPending, getSuggestions,
   getSuggestionCounts, updateSuggestion,
   getSyncState, setSyncState, getSyncStats,
 };
