@@ -120,6 +120,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/login', (req, res) => {
   res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Black Hole — Login</title>
 <style>*{box-sizing:border-box;margin:0;padding:0}
 body{background:#0a0a0a;color:#e0e0e0;font-family:system-ui,sans-serif;
@@ -135,7 +136,7 @@ button{background:#9b7fe8;color:#0a0a0a;border:none;padding:10px;border-radius:6
 </style></head><body>
 <form method="POST" action="/api/login">
   <h1>⚫ black hole</h1>
-  <input type="password" name="password" placeholder="password" autofocus>
+  <input type="password" name="password" placeholder="password" autocomplete="current-password" autofocus>
   <button type="submit">Enter</button>
   ${req.query.err ? '<p class="err">Incorrect password</p>' : ''}
 </form>
@@ -230,11 +231,6 @@ app.delete('/api/google/disconnect', (req, res) => {
 });
 
 // ── Ingest ────────────────────────────────────────────────────────────────────
-
-app.post('/api/ingest/start', async (req, res) => {
-  const result = await ingest.run();
-  res.json(result);
-});
 
 app.post('/api/ingest/crawl', async (req, res) => {
   const folderIds = Array.isArray(req.body?.folder_ids) ? req.body.folder_ids : null;

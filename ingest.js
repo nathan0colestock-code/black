@@ -416,30 +416,10 @@ async function runProcess() {
   return { started: true };
 }
 
-// Backwards-compat: single-call ingest runs both phases in sequence.
-async function run() {
-  if (running) return { started: false, reason: 'already running' };
-  if (google.isDisabled()) return { started: false, reason: 'Google Drive not configured' };
-  running = true; runningPhase = 'crawl';
-  db.setSyncState('ingest_running', '1');
-  resetActualCost();
-  (async () => {
-    try {
-      if (db.getSyncState('crawl_complete') !== '1') await crawl();
-      runningPhase = 'process';
-      await extract();
-      await embedAndClassify();
-      broadcast('done', { stats: db.getSyncStats(), actual_cost: getActualCost() });
-    } catch (e) { broadcast('error', { message: e.message }); }
-    finally { running = false; runningPhase = null; db.setSyncState('ingest_running', '0'); }
-  })();
-  return { started: true };
-}
-
 function isRunning() { return running; }
 function getPhase() { return runningPhase; }
 
 module.exports = {
-  run, runCrawl, runProcess, cancel, isRunning, getPhase, addListener,
+  runCrawl, runProcess, cancel, isRunning, getPhase, addListener,
   estimate, getActualCost,
 };

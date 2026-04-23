@@ -1,12 +1,10 @@
 const { GoogleGenAI } = require('@google/genai');
+const { CHUNK_SIZE, CHUNK_OVERLAP, EMBED_MAX_CHARS } = require('./constants');
 
 const genai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 const EMBED_MODEL = 'text-embedding-004';
 const CLASSIFY_MODEL = 'gemini-2.5-flash';
-const EMBED_MAX_CHARS = 6000; // ~1500 tokens; text-embedding-004 max is 2048
-const CHUNK_SIZE = 1600;      // chars per chunk (~400 tokens)
-const CHUNK_OVERLAP = 200;    // chars of overlap between chunks
 
 // Split text into overlapping chunks.
 function chunkText(text) {

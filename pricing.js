@@ -9,12 +9,10 @@ const PRICING = {
 // Rough conversion: English text averages ~4 characters per token.
 const CHARS_PER_TOKEN = 4;
 
-// Must match ai.js. Re-declared here to avoid a circular import.
-const CHUNK_SIZE = 1600;
-const CHUNK_OVERLAP = 200;
+// Chunking + embedding constants live in constants.js and are shared with ai.js.
+const { CHUNK_SIZE, CHUNK_OVERLAP, EMBED_MAX_CHARS } = require('./constants');
 const CHUNK_STEP = CHUNK_SIZE - CHUNK_OVERLAP;
 const CHUNK_MIN = 20;                       // chunkText() drops chunks shorter than this
-const EMBED_MAX_CHARS = 6000;               // embed() truncates each chunk to this
 const CLASSIFY_INPUT_OVERHEAD_TOKENS = 350; // system + prompt scaffolding (measured)
 const CLASSIFY_INPUT_CONTENT_CHARS = 3000;  // ai.js truncates content to 3000 chars
 const CLASSIFY_OUTPUT_TOKENS_EST = 250;     // typical response size; maxOutputTokens is 1024
