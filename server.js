@@ -30,6 +30,10 @@ const BIND_HOST = IS_PROD ? '0.0.0.0' : (process.env.BIND_HOST || '127.0.0.1');
 app.use(helmet({ contentSecurityPolicy: false }));
 if (IS_PROD) app.set('trust proxy', 1);
 app.use(express.json());
+// Without this, browser form-POSTs to /api/login arrive with an empty req.body
+// and every login silently fails. The /login HTML form submits as
+// application/x-www-form-urlencoded, not JSON.
+app.use(express.urlencoded({ extended: false }));
 
 // ── Auth ─────────────────────────────────────────────────────────────────────
 
