@@ -302,6 +302,29 @@ app.get('/api/ingest/estimate', (req, res) => {
   res.json(ingest.estimate());
 });
 
+app.get('/api/ingest/config', (req, res) => {
+  res.json(db.getIngestConfig());
+});
+
+app.put('/api/ingest/config', (req, res) => {
+  const { excluded_mime_types, excluded_extensions } = req.body || {};
+  if (!Array.isArray(excluded_mime_types) || !Array.isArray(excluded_extensions)) {
+    return res.status(400).json({ error: 'excluded_mime_types and excluded_extensions must be arrays' });
+  }
+  if (excluded_mime_types.some(v => typeof v !== 'string' || !v.trim())) {
+    return res.status(400).json({ error: 'excluded_mime_types must be non-empty strings' });
+  }
+  if (excluded_extensions.some(v => typeof v !== 'string' || !v.trim())) {
+    return res.status(400).json({ error: 'excluded_extensions must be non-empty strings' });
+  }
+  const config = {
+    excluded_mime_types: excluded_mime_types.map(v => v.trim()),
+    excluded_extensions: excluded_extensions.map(v => v.trim().replace(/^\./, '')),
+  };
+  db.setIngestConfig(config);
+  res.json({ ok: true, config });
+});
+
 app.get('/api/google/folders', async (req, res) => {
   try {
     const folders = await google.listTopLevelFolders();
