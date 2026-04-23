@@ -82,6 +82,20 @@ try {
   if (!e.message.includes('already exists')) throw e;
 }
 
+// Track which embedding model produced each chunk's vector. When the app's
+// EMBED_MODEL changes, /api/files/reembed-stale finds rows needing refresh.
+// Pre-existing rows default to 'text-embedding-004' since that was the only
+// model in use before this column existed.
+try {
+  const cols = db.prepare(`PRAGMA table_info(chunks)`).all().map(r => r.name);
+  if (!cols.includes('embedding_model')) {
+    db.exec(`ALTER TABLE chunks ADD COLUMN embedding_model TEXT DEFAULT 'text-embedding-004'`);
+    db.exec(`UPDATE chunks SET embedding_model = 'text-embedding-004' WHERE embedding_model IS NULL`);
+  }
+} catch (e) {
+  if (!/duplicate column/i.test(e.message)) console.warn('[db] embedding_model migration:', e.message);
+}
+
 // ── Google tokens ────────────────────────────────────────────────────────────
 
 function getGoogleTokens() {
@@ -184,21 +198,51 @@ function getUnindexedByMime() {
 
 // ── Chunks + vectors ──────────────────────────────────────────────────────────
 
-function insertChunk(fileId, chunkIndex, content, embeddingValues) {
+function insertChunk(fileId, chunkIndex, content, embeddingValues, embeddingModel = null) {
   const info = db.prepare(
-    'INSERT INTO chunks(file_id, chunk_index, content) VALUES (?, ?, ?)'
-  ).run(fileId, chunkIndex, content);
+    'INSERT INTO chunks(file_id, chunk_index, content, embedding_model) VALUES (?, ?, ?, ?)'
+  ).run(fileId, chunkIndex, content, embeddingModel);
   const chunkId = info.lastInsertRowid;
   const blob = serialize_float32(embeddingValues);
   db.prepare('INSERT INTO vec_chunks(chunk_id, embedding) VALUES (?, ?)').run(chunkId, blob);
   return chunkId;
 }
 
-const insertChunksBatch = db.transaction((fileId, chunks) => {
+const insertChunksBatch = db.transaction((fileId, chunks, embeddingModel = null) => {
   for (let i = 0; i < chunks.length; i++) {
-    insertChunk(fileId, i, chunks[i].content, chunks[i].embedding);
+    insertChunk(fileId, i, chunks[i].content, chunks[i].embedding, embeddingModel);
   }
 });
+
+// Stale-embedding support: find chunks whose embedding_model differs from
+// the current model so re-embed can rebuild only what changed.
+function listStaleChunks(currentModel, limit = 100) {
+  return db.prepare(`
+    SELECT id, file_id, chunk_index, content, embedding_model
+    FROM chunks
+    WHERE embedding_model IS NULL OR embedding_model != ?
+    ORDER BY id
+    LIMIT ?
+  `).all(currentModel, limit);
+}
+function countStaleChunks(currentModel) {
+  const r = db.prepare(`
+    SELECT COUNT(*) AS n FROM chunks
+    WHERE embedding_model IS NULL OR embedding_model != ?
+  `).get(currentModel);
+  return r?.n || 0;
+}
+// Replace one chunk's vector + model in place. Chunk_id stays stable so
+// any external refs don't break.
+function updateChunkEmbedding(chunkId, embeddingValues, embeddingModel) {
+  const blob = serialize_float32(embeddingValues);
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM vec_chunks WHERE chunk_id = ?').run(chunkId);
+    db.prepare('INSERT INTO vec_chunks(chunk_id, embedding) VALUES (?, ?)').run(chunkId, blob);
+    db.prepare('UPDATE chunks SET embedding_model = ? WHERE id = ?').run(embeddingModel, chunkId);
+  });
+  tx();
+}
 
 function clearChunks(fileId) {
   const ids = db.prepare('SELECT id FROM chunks WHERE file_id = ?').all(fileId).map(r => r.id);
@@ -354,6 +398,7 @@ module.exports = {
   upsertFile, upsertFilesBatch, getFile, getPendingFiles, getUnindexedFiles,
   setFileContent, setFileIndexed, getFileCounts, getUnindexedByMime,
   insertChunk, insertChunksBatch, clearChunks, semanticSearch, similarFiles,
+  listStaleChunks, countStaleChunks, updateChunkEmbedding, db,
   upsertSuggestion, getSuggestionWithFile, getNextPending, getSuggestions,
   getSuggestionCounts, updateSuggestion,
   getSyncState, setSyncState, getSyncStats,
