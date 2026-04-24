@@ -403,6 +403,8 @@ async function runCrawl(folderIds = null) {
   if (google.isDisabled()) return { started: false, reason: 'Google Drive not configured' };
   running = true; runningPhase = 'crawl'; cancelRequested = false;
   db.setSyncState('ingest_running', '1');
+  // BK-P-01: persist that a crawl is in flight so a crash can resume.
+  db.saveIngestState({ phase: 'crawl', cursor: { folder_ids: folderIds || null } });
   (async () => {
     let ok = false;
     try { await crawl(folderIds); ok = true; broadcast('done', { phase: 'crawl', stats: db.getSyncStats(), estimate: estimate(), cancelled: cancelRequested }); }
@@ -410,6 +412,7 @@ async function runCrawl(folderIds = null) {
     finally {
       running = false; runningPhase = null; cancelRequested = false;
       db.setSyncState('ingest_running', '0');
+      db.clearIngestState();
       // last_ingest_at feeds /api/status, polled by maestro. Without this
       // it was always null — the suite-wide status metric was unusable.
       if (ok) db.setSyncState('last_ingest_at', String(Date.now()));
@@ -423,6 +426,7 @@ async function runProcess() {
   if (google.isDisabled()) return { started: false, reason: 'Google Drive not configured' };
   running = true; runningPhase = 'process'; cancelRequested = false;
   db.setSyncState('ingest_running', '1');
+  db.saveIngestState({ phase: 'process', cursor: null });
   resetActualCost();
   (async () => {
     let ok = false;
@@ -435,10 +439,38 @@ async function runProcess() {
     finally {
       running = false; runningPhase = null;
       db.setSyncState('ingest_running', '0');
+      db.clearIngestState();
       if (ok) db.setSyncState('last_ingest_at', String(Date.now()));
     }
   })();
   return { started: true };
+}
+
+// BK-P-01: called on server startup. If a persisted ingest_state row is
+// present, it means the previous process crashed mid-run. Queue the same
+// phase again so processing resumes from the remaining pending/unindexed
+// rows. Never runs unless Google Drive is configured — otherwise the
+// cron-style caller (startupResume) just returns false.
+function startupResume() {
+  const state = db.getIngestState();
+  if (!state || !state.phase) return { resumed: false };
+  if (google.isDisabled()) {
+    db.clearIngestState();
+    return { resumed: false, reason: 'google-drive-disabled' };
+  }
+  try {
+    if (state.phase === 'crawl') {
+      runCrawl(state.cursor?.folder_ids || null);
+    } else if (state.phase === 'process') {
+      runProcess();
+    } else {
+      db.clearIngestState();
+      return { resumed: false, reason: `unknown-phase:${state.phase}` };
+    }
+    return { resumed: true, phase: state.phase };
+  } catch (e) {
+    return { resumed: false, reason: e.message };
+  }
 }
 
 function isRunning() { return running; }
@@ -446,5 +478,5 @@ function getPhase() { return runningPhase; }
 
 module.exports = {
   runCrawl, runProcess, cancel, isRunning, getPhase, addListener,
-  estimate, getActualCost, isProcessable,
+  estimate, getActualCost, isProcessable, startupResume,
 };
