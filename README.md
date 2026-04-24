@@ -1,12 +1,12 @@
-# Black
+# Black Hole
 
-Black is a personal search engine for everything you've ever saved — Google Drive documents, Evernote notebooks, iCloud files. It reads, parses, and embeds all of it so you can search across a decade of notes in one place, ranked by semantic similarity.
+Black Hole is a personal search engine for everything you've ever saved — Google Drive documents, Evernote notebooks, iCloud files. It reads, parses, and embeds all of it so you can search across a decade of notes in one place, ranked by semantic similarity.
 
 **One URL that searches everything** — across providers, across formats, without any of it leaving your infrastructure.
 
 Part of a five-app personal suite: [maestro](https://github.com/nathan0colestock-code/maestro) · [gloss](https://github.com/nathan0colestock-code/gloss) · [comms](https://github.com/nathan0colestock-code/comms) · [scribe](https://github.com/nathan0colestock-code/scribe)
 
-![Black search — vector search across Drive, Evernote, and iCloud with ranked results and document preview](docs/screenshots/search.png)
+![Black Hole search — vector search across Drive, Evernote, and iCloud with ranked results and document preview](docs/screenshots/search.png)
 
 ---
 
@@ -17,7 +17,7 @@ Part of a five-app personal suite: [maestro](https://github.com/nathan0colestock
 - **iCloud** text/markdown exports
 - Anything dropped in the ingest directory
 
-Each file is extracted to text, chunked, and embedded with Gemini's `gemini-embedding-001` (768 dimensions, stored in `sqlite-vec`). A FTS5 full-text index runs in parallel.
+Each file is extracted to text, chunked, and embedded with Gemini's `gemini-embedding-001` (768 dimensions, stored in `sqlite-vec`). A FTS5 full-text index runs in parallel so keyword and semantic results are merged and ranked together.
 
 ---
 
@@ -104,12 +104,12 @@ Fly secrets: `API_KEY`, `SUITE_API_KEY`, `COMMS_API_KEY`, `GLOSS_API_KEY`, `GEMI
 
 ## Suite siblings
 
-Black is the **search + index** node of a five-app personal suite. Independent processes, all on [Fly.io](https://fly.io), backed up to R2 via Litestream.
+Black Hole is the **search + index** node of a five-app personal suite. Independent processes, all on [Fly.io](https://fly.io), backed up to R2 via Litestream.
 
-| App | What it does | How it connects to Black |
+| App | What it does | How it connects to Black Hole |
 |---|---|---|
-| **[gloss](https://github.com/nathan0colestock-code/gloss)** | Personal knowledge graph | Search results deep-link to matching gloss pages; research briefings query Black in parallel |
-| **[comms](https://github.com/nathan0colestock-code/comms)** | iMessage + Gmail + contacts hub | Black can enrich search hits with contact context |
+| **[gloss](https://github.com/nathan0colestock-code/gloss)** | Personal knowledge graph | Search results deep-link to matching gloss pages; research briefings query Black Hole in parallel |
+| **[comms](https://github.com/nathan0colestock-code/comms)** | iMessage + Gmail + contacts hub | Black Hole can enrich search hits with contact context |
 | **[scribe](https://github.com/nathan0colestock-code/scribe)** | Collaborative document editor | Archive suggestions in the reference panel; "Open in Scribe" seeds a doc from any result |
 | **[maestro](https://github.com/nathan0colestock-code/maestro)** | Overnight code orchestration | Polls `/api/status`; dispatches feature sets |
 
