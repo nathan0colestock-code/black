@@ -122,3 +122,11 @@ Integration contracts live in `docs/INTEGRATIONS/` in the primary repo for each 
 ## License
 
 Private.
+
+---
+
+## Have Claude help you set this up
+
+Paste this into [Claude](https://claude.ai) to get guided setup assistance:
+
+> I want to set up Black Hole from https://github.com/nathan0colestock-code/black. It indexes my Google Drive, Evernote exports, and iCloud files for full-text and semantic search. I need help setting up Node.js, Google OAuth, and running the two-phase ingest pipeline for the first time. I'll share my `.env.example` and any errors as we go.
