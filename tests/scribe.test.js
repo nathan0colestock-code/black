@@ -108,8 +108,8 @@ describe('scribe.documentUrl', () => {
   });
   it('prefers SCRIBE_PUBLIC_URL when set (prod hand-off from dev server)', () => {
     process.env.SCRIBE_URL = 'http://localhost:3748';
-    process.env.SCRIBE_PUBLIC_URL = 'https://scribe-nc.fly.dev';
-    assert.equal(scribe.documentUrl('abc'), 'https://scribe-nc.fly.dev/d/abc');
+    process.env.SCRIBE_PUBLIC_URL = 'https://your-scribe-app.fly.dev';
+    assert.equal(scribe.documentUrl('abc'), 'https://your-scribe-app.fly.dev/d/abc');
     delete process.env.SCRIBE_PUBLIC_URL;
   });
   it('URL-encodes document ids', () => {

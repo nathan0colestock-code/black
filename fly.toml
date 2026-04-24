@@ -1,4 +1,4 @@
-app = "black-hole"
+app = "your-black-app"
 primary_region = "sjc"
 
 [build]

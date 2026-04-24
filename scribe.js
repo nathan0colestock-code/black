@@ -4,7 +4,7 @@
 // Scribe (the longform editor) so a black-hole file can be "opened" as a
 // new scribe document with its extracted content seeded into the draft.
 //
-// Dev: http://localhost:3748. Prod: https://scribe-nc.fly.dev.
+// Dev: http://localhost:3748. Prod: https://your-scribe-app.fly.dev.
 // Auth: Bearer `SCRIBE_API_KEY` (SUITE_API_KEY accepted as a fallback by
 // scribe's own /api/status path; we stick to SCRIBE_API_KEY for
 // interactive endpoints so a bad suite key doesn't leak side-effects).

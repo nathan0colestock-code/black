@@ -25,7 +25,7 @@ Each file is extracted to text, chunked, and embedded with Gemini's `gemini-embe
 - SQLite (`better-sqlite3`) with [`sqlite-vec`](https://github.com/asg017/sqlite-vec) for vector search
 - Google Gemini for embeddings (`@google/genai`)
 - `pdf-parse` for PDF extraction
-- Deployed to [Fly.io](https://fly.io) as **`black-hole`** (the local dir is `black`; Fly app name is historical)
+- Deployed to [Fly.io](https://fly.io)
 - SQLite replicated to Cloudflare R2 via [Litestream](https://litestream.io)
 
 ---
@@ -51,7 +51,7 @@ All `/api/*` routes require Bearer auth with either `API_KEY` or `SUITE_API_KEY`
 - `POST /api/ingest/crawl` — crawl phase (discover Drive files)
 - `POST /api/ingest/process` — extract + embed + classify phase
 - `POST /api/files/reembed-stale` — re-embed chunks whose `embedding_model` differs from the current model. Body: `{ limit?: 100, dry_run?: false }`. Returns `{ scanned, stale, reembedded, remaining }`.
-- `GET /api/recommendations?limit=5` — surface 1-5 archived artifacts worth revisiting. Only non-Nathan-authored reference material (classifier destination = `gloss_reference`), de-duplicated by a 90-day cooldown log. Intended for maestro or any other caller to pull on demand — **not** a push notification.
+- `GET /api/recommendations?limit=5` — surface 1-5 archived artifacts worth revisiting. Only non-owner-authored reference material, de-duplicated by a 90-day cooldown log. Intended for maestro or any other caller to pull on demand — **not** a push notification.
 - `POST /api/recommendations/:file_id/action` — mark an earlier recommendation `opened` or `dismissed` so the stats are meaningful.
 - `POST /api/files/:id/open-in-scribe` — create a new Scribe doc seeded with this file's extracted content (≤8k chars). Returns `{ ok, scribe_url, document_id }`. Wired to the "↗ Open in Scribe" button on every search result.
 
@@ -60,7 +60,7 @@ All `/api/*` routes require Bearer auth with either `API_KEY` or `SUITE_API_KEY`
 ## Deploy
 
 ```bash
-fly deploy -a black-hole
+fly deploy
 ```
 
 Fly secrets needed: `API_KEY`, `SUITE_API_KEY`, `COMMS_API_KEY`, `GLOSS_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_OAUTH_CLIENT_JSON`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`.

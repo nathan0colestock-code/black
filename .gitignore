@@ -9,3 +9,9 @@ gdrive-oauth.keys.json
 .env.local
 dist/
 build/
+CLAUDE.md
+AUDIT-*.md
+tasks.md
+SYSTEM.md
+LESSONS.md
+reports/
