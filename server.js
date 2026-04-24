@@ -252,6 +252,51 @@ app.get('/api/status', (req, res) => {
   });
 });
 
+// Richer signal surface for Maestro's nightly improvement agent. Bearer-gated.
+app.get('/api/telemetry/nightly', requireApiKeyMw, (req, res) => {
+  const stats = safeVal(() => db.getSyncStats(), {}) || {};
+  const lastIngestAt = safeVal(() => {
+    const v = db.getSyncState('last_ingest_at');
+    return v ? (Number(v) || v) : null;
+  }, null);
+  const lastIngestIso = (() => {
+    if (!lastIngestAt) return null;
+    const n = Number(lastIngestAt);
+    if (!Number.isFinite(n)) return String(lastIngestAt);
+    try { return new Date(n).toISOString(); } catch { return null; }
+  })();
+  const lastIngestAgeHours = (() => {
+    if (!lastIngestAt) return null;
+    const n = Number(lastIngestAt);
+    if (!Number.isFinite(n)) return null;
+    return Math.floor((Date.now() - n) / 3600000);
+  })();
+  const metrics = {
+    total_files:          safeNum(() => stats.files_total || 0),
+    total_indexed:        safeNum(() => stats.files_classified || 0),
+    suggestions_pending:  safeNum(() => stats.suggestions_pending  || 0),
+    suggestions_approved: safeNum(() => stats.suggestions_approved || 0),
+    suggestions_rejected: safeNum(() => stats.suggestions_rejected || 0),
+    recommendations_surfaced_7d: safeNum(() => recommendations.getMetrics().recommendations_surfaced_7d),
+    recommendations_open:        safeNum(() => recommendations.getMetrics().recommendations_open),
+    last_ingest_at:        lastIngestIso,
+    last_ingest_age_hours: lastIngestAgeHours,
+    ingest_running:        !!(safeVal(() => ingest.isRunning(), false)),
+  };
+  const health = {
+    ingest_stale:       lastIngestAgeHours != null && lastIngestAgeHours > 72,
+    no_last_ingest:     lastIngestAt == null,
+    suggestion_backlog: metrics.suggestions_pending > 50,
+    classifier_gap:     metrics.total_files > 0 && metrics.total_indexed < metrics.total_files * 0.9,
+  };
+  res.json({
+    app: 'black', version: packageVersion,
+    date: new Date().toISOString().slice(0, 10),
+    uptime_seconds: Math.floor(process.uptime()),
+    metrics, health,
+  });
+});
+
 // ── Google OAuth ──────────────────────────────────────────────────────────────
 
 app.get('/api/google/status', (req, res) => res.json(google.status()));

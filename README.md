@@ -1,8 +1,12 @@
 # Black
 
-A personal file search and index service. Black crawls your Google Drive, Evernote, and iCloud exports, parses each file, embeds it, and serves full-text + vector search over everything you've written or saved.
+Black is a personal search engine for everything you've ever saved — Google Drive documents, Evernote notebooks, iCloud files. It reads, parses, and embeds all of it so you can search across a decade of notes in one place, ranked by semantic similarity.
 
-The point is to have **one URL that searches everything you've ever stored** — across providers, across formats, across a decade of notes, without any of them leaving your infrastructure.
+**One URL that searches everything** — across providers, across formats, without any of it leaving your infrastructure.
+
+Part of a five-app personal suite: [maestro](https://github.com/nathan0colestock-code/maestro) · [gloss](https://github.com/nathan0colestock-code/gloss) · [comms](https://github.com/nathan0colestock-code/comms) · [scribe](https://github.com/nathan0colestock-code/scribe)
+
+![Black search — vector search across Drive, Evernote, and iCloud with ranked results and document preview](docs/screenshots/search.png)
 
 ---
 
@@ -11,19 +15,17 @@ The point is to have **one URL that searches everything you've ever stored** —
 - **Google Drive** — Docs, Sheets, PDFs, plain text
 - **Evernote** exports — `.enex` archives
 - **iCloud** text/markdown exports
-- Anything else you drop in the ingest directory
+- Anything dropped in the ingest directory
 
-Each file is extracted to text, chunked, and embedded with Gemini's `gemini-embedding-001` (pinned to 768 dimensions so the existing `vec_chunks(float[768])` table keeps working). Chunks live in SQLite alongside a vector index (`sqlite-vec`).
-
-> **Model note:** black migrated off the retired `text-embedding-004` in 2026-04. Pre-existing chunks carry an `embedding_model` tag so `POST /api/files/reembed-stale` can re-embed only the rows whose model differs from the current one — no cold re-ingest of 100K+ files required.
+Each file is extracted to text, chunked, and embedded with Gemini's `gemini-embedding-001` (768 dimensions, stored in `sqlite-vec`). A FTS5 full-text index runs in parallel.
 
 ---
 
 ## Stack
 
 - Node 20 + Express
-- SQLite (`better-sqlite3`) with [`sqlite-vec`](https://github.com/asg017/sqlite-vec) for vector search
-- Google Gemini for embeddings (`@google/genai`)
+- SQLite (`better-sqlite3`) + [`sqlite-vec`](https://github.com/asg017/sqlite-vec) for vector search + FTS5 for full-text
+- Google Gemini embeddings (`@google/genai`)
 - `pdf-parse` for PDF extraction
 - Deployed to [Fly.io](https://fly.io)
 - SQLite replicated to Cloudflare R2 via [Litestream](https://litestream.io)
@@ -34,26 +36,59 @@ Each file is extracted to text, chunked, and embedded with Gemini's `gemini-embe
 
 ```bash
 npm install
-cp .env.example .env        # set API_KEY, GEMINI_API_KEY, Google OAuth creds
-npm run dev                  # starts the server on :3749
+cp .env.example .env        # API_KEY, GEMINI_API_KEY, Google OAuth creds
+npm run dev                  # server on :3749
 npm test
 ```
 
 ---
 
+## Ingest
+
+Two-phase pipeline:
+
+1. **Crawl** (`POST /api/ingest/crawl`) — discovers Drive files and builds the work queue
+2. **Process** (`POST /api/ingest/process`) — extracts text, embeds each chunk, classifies into destinations
+
+Check `GET /api/ingest/estimate` before starting for a predicted crawl/embed time. Poll `GET /api/ingest/status` for real-time progress. Stop mid-crawl with `POST /api/ingest/cancel`.
+
+Configure sources and ingest targets via `GET/PUT /api/ingest/config`. `GET /api/google/folders` lists discoverable Drive folders.
+
+**Embedding model migration:** chunks carry an `embedding_model` tag. When the model changes, `POST /api/files/reembed-stale` re-embeds only stale rows — no cold re-ingest of 100K+ files. Body: `{ limit?: 100, dry_run?: false }`. Returns `{ scanned, stale, reembedded, remaining }`.
+
+---
+
 ## API
 
-All `/api/*` routes require Bearer auth with either `API_KEY` or `SUITE_API_KEY`.
+All routes require `Authorization: Bearer <API_KEY>` or `Bearer <SUITE_API_KEY>`.
 
+### Search
 - `GET /api/health` — liveness, no auth
-- `GET /api/status` — suite-standard status envelope (includes `last_ingest_at`)
-- `GET /api/search?q=...` — vector search across everything indexed
-- `POST /api/ingest/crawl` — crawl phase (discover Drive files)
-- `POST /api/ingest/process` — extract + embed + classify phase
-- `POST /api/files/reembed-stale` — re-embed chunks whose `embedding_model` differs from the current model. Body: `{ limit?: 100, dry_run?: false }`. Returns `{ scanned, stale, reembedded, remaining }`.
-- `GET /api/recommendations?limit=5` — surface 1-5 archived artifacts worth revisiting. Only non-owner-authored reference material, de-duplicated by a 90-day cooldown log. Intended for maestro or any other caller to pull on demand — **not** a push notification.
-- `POST /api/recommendations/:file_id/action` — mark an earlier recommendation `opened` or `dismissed` so the stats are meaningful.
-- `POST /api/files/:id/open-in-scribe` — create a new Scribe doc seeded with this file's extracted content (≤8k chars). Returns `{ ok, scribe_url, document_id }`. Wired to the "↗ Open in Scribe" button on every search result.
+- `GET /api/status` — suite-standard envelope (`last_ingest_at` included)
+- `GET /api/search?q=...` — combined vector + full-text search with ranked results
+
+### Ingest
+- `POST /api/ingest/crawl` — crawl phase
+- `POST /api/ingest/process` — extract + embed + classify
+- `POST /api/ingest/cancel` — stop mid-crawl
+- `GET /api/ingest/status` — real-time progress
+- `GET /api/ingest/estimate` — predicted crawl and embed time
+- `GET/PUT /api/ingest/config` — source and target configuration
+- `GET /api/google/folders` — list discoverable Drive folders
+- `GET /api/google/connect` — initiate Google OAuth
+
+### Files
+- `POST /api/files/reembed-stale` — re-embed outdated chunks
+- `POST /api/files/:id/open-in-scribe` — create a Scribe doc seeded with this file's content (≤8k chars)
+
+### Recommendations
+Surfaces archived material worth revisiting. De-duplicated with a 90-day cooldown per item.
+
+- `GET /api/recommendations?limit=5`
+- `POST /api/recommendations/:id/action` — `opened` or `dismissed`
+- `POST /api/suggestions/:id/refine` — re-rank via Gemini with additional context
+- `POST /api/suggestions/:id/snooze` — defer
+- `GET /api/suggestions/:id/similar` — find related archived items
 
 ---
 
@@ -63,24 +98,24 @@ All `/api/*` routes require Bearer auth with either `API_KEY` or `SUITE_API_KEY`
 fly deploy
 ```
 
-Fly secrets needed: `API_KEY`, `SUITE_API_KEY`, `COMMS_API_KEY`, `GLOSS_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_OAUTH_CLIENT_JSON`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`.
+Fly secrets: `API_KEY`, `SUITE_API_KEY`, `COMMS_API_KEY`, `GLOSS_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_OAUTH_CLIENT_JSON`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`.
 
 ---
 
 ## Suite siblings
 
-Black is the **search + index** node of a five-app personal suite. Independent processes, all on [Fly.io](https://fly.io), all backed up to R2 via Litestream.
+Black is the **search + index** node of a five-app personal suite. Independent processes, all on [Fly.io](https://fly.io), backed up to R2 via Litestream.
 
-| App | Role | How it integrates with Black |
+| App | What it does | How it connects to Black |
 |---|---|---|
-| **[comms](https://github.com/nathan0colestock-code/comms)** | iMessage + Gmail + contacts | Black can enrich search hits with contact context from Comms |
-| **[gloss](https://github.com/nathan0colestock-code/gloss)** | Personal knowledge graph | Black search results deep-link to matching gloss pages when content lines up with a scanned journal entry |
-| **[scribe](https://github.com/nathan0colestock-code/scribe)** | Collaborative document editor | Black indexes scribe documents (via gloss collection surface) |
-| **[maestro](https://github.com/nathan0colestock-code/maestro)** | Overnight orchestration | Polls `GET /api/status`; can dispatch feature sets that touch black |
+| **[gloss](https://github.com/nathan0colestock-code/gloss)** | Personal knowledge graph | Search results deep-link to matching gloss pages; research briefings query Black in parallel |
+| **[comms](https://github.com/nathan0colestock-code/comms)** | iMessage + Gmail + contacts hub | Black can enrich search hits with contact context |
+| **[scribe](https://github.com/nathan0colestock-code/scribe)** | Collaborative document editor | Archive suggestions in the reference panel; "Open in Scribe" seeds a doc from any result |
+| **[maestro](https://github.com/nathan0colestock-code/maestro)** | Overnight code orchestration | Polls `/api/status`; dispatches feature sets |
 
-All five apps expose a suite-standard `GET /api/status` → `{ app, version, ok, uptime_seconds, metrics }`, Bearer-authed.
+All five apps expose `GET /api/status` → `{ app, version, ok, uptime_seconds, metrics }`, Bearer-authed.
 
-Integration contracts between pairs of apps live in `docs/INTEGRATIONS/` in the primary repo for each contract.
+Integration contracts live in `docs/INTEGRATIONS/` in the primary repo for each contract.
 
 ---
 
