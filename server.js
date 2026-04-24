@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 
 const db = require('./db');
 const google = require('./google');
@@ -13,6 +14,14 @@ const gloss = require('./gloss');
 const comms = require('./comms');
 const recommendations = require('./recommendations');
 const scribe = require('./scribe');
+const logger = require('./log');
+
+// BK-I-05: standard error envelope `{ ok: false, error, code }`. Every API
+// handler that replies with a 4xx/5xx should go through this helper so the
+// caller (Maestro, UI, etc.) gets a consistent shape.
+function errorEnvelope(res, status, error, code) {
+  return res.status(status).json({ ok: false, error, code: code || null });
+}
 
 let packageVersion = '0.0.0';
 try {
@@ -29,6 +38,10 @@ const BIND_HOST = IS_PROD ? '0.0.0.0' : (process.env.BIND_HOST || '127.0.0.1');
 
 app.use(helmet({ contentSecurityPolicy: false }));
 if (IS_PROD) app.set('trust proxy', 1);
+// Structured logging contract — assigns trace_id, logs every request.
+// Mounted before body-parsers so we capture every request regardless of
+// how it terminates.
+app.use(logger.httpMiddleware);
 app.use(express.json());
 // Without this, browser form-POSTs to /api/login arrive with an empty req.body
 // and every login silently fails. The /login HTML form submits as
@@ -113,7 +126,7 @@ function requireApiKey(req) {
 // Express middleware wrapper: requires bearer/x-api-key auth.
 function requireApiKeyMw(req, res, next) {
   if (requireApiKey(req)) return next();
-  return res.status(401).json({ error: 'auth required' });
+  return errorEnvelope(res, 401, 'auth required', 'unauthenticated');
 }
 
 function requireAuth(req, res, next) {
@@ -121,7 +134,7 @@ function requireAuth(req, res, next) {
   if (AUTH_BYPASS.has(req.path)) return next();
   if (req.path.startsWith('/api/') && requireApiKey(req)) return next();
   if (verifyToken(parseCookie(req))) return next();
-  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'auth required' });
+  if (req.path.startsWith('/api/')) return errorEnvelope(res, 401, 'auth required', 'unauthenticated');
   return res.redirect('/login');
 }
 
@@ -147,7 +160,7 @@ function loginRateLimit(req, res, next) {
   if (cur && cur.count >= LOGIN_MAX) {
     const retry = Math.ceil((cur.firstAttemptAt + LOGIN_WINDOW_MS - now) / 1000);
     res.set('Retry-After', String(Math.max(retry, 1)));
-    return res.status(429).json({ error: 'too many attempts' });
+    return errorEnvelope(res, 429, 'too many attempts', 'rate_limited');
   }
   if (LOGIN_RATE.size > 1000) {
     for (const [k, v] of LOGIN_RATE) {
@@ -354,13 +367,13 @@ app.get('/api/ingest/config', (req, res) => {
 app.put('/api/ingest/config', (req, res) => {
   const { excluded_mime_types, excluded_extensions } = req.body || {};
   if (!Array.isArray(excluded_mime_types) || !Array.isArray(excluded_extensions)) {
-    return res.status(400).json({ error: 'excluded_mime_types and excluded_extensions must be arrays' });
+    return errorEnvelope(res, 400, 'excluded_mime_types and excluded_extensions must be arrays', 'bad_request');
   }
   if (excluded_mime_types.some(v => typeof v !== 'string' || !v.trim())) {
-    return res.status(400).json({ error: 'excluded_mime_types must be non-empty strings' });
+    return errorEnvelope(res, 400, 'excluded_mime_types must be non-empty strings', 'bad_request');
   }
   if (excluded_extensions.some(v => typeof v !== 'string' || !v.trim())) {
-    return res.status(400).json({ error: 'excluded_extensions must be non-empty strings' });
+    return errorEnvelope(res, 400, 'excluded_extensions must be non-empty strings', 'bad_request');
   }
   const config = {
     excluded_mime_types: excluded_mime_types.map(v => v.trim()),
@@ -375,7 +388,7 @@ app.get('/api/google/folders', async (req, res) => {
     const folders = await google.listTopLevelFolders();
     res.json({ folders });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    errorEnvelope(res, 500, e.message, 'internal_error');
   }
 });
 
@@ -409,15 +422,15 @@ app.get('/api/suggestions/next', (req, res) => {
 
 app.get('/api/suggestions/:id', (req, res) => {
   const s = db.getSuggestionWithFile(parseInt(req.params.id));
-  if (!s) return res.status(404).json({ error: 'not found' });
+  if (!s) return errorEnvelope(res, 404, 'not found', 'not_found');
   res.json({ suggestion: s });
 });
 
 app.post('/api/suggestions/:id/approve', async (req, res) => {
   const s = db.getSuggestionWithFile(parseInt(req.params.id));
-  if (!s) return res.status(404).json({ error: 'not found' });
+  if (!s) return errorEnvelope(res, 404, 'not found', 'not_found');
   if (s.status !== 'pending' && s.status !== 'snoozed') {
-    return res.status(400).json({ error: `suggestion is already ${s.status}` });
+    return errorEnvelope(res, 400, `suggestion is already ${s.status}`, 'bad_state');
   }
   try {
     let result;
@@ -426,7 +439,7 @@ app.post('/api/suggestions/:id/approve', async (req, res) => {
     } else if (s.destination.startsWith('comms_')) {
       result = await comms.push(s);
     } else {
-      return res.status(400).json({ error: `unknown destination: ${s.destination}` });
+      return errorEnvelope(res, 400, `unknown destination: ${s.destination}`, 'bad_request');
     }
     db.updateSuggestion(s.id, {
       status: 'approved',
@@ -435,7 +448,7 @@ app.post('/api/suggestions/:id/approve', async (req, res) => {
     });
     res.json({ ok: true, result });
   } catch (e) {
-    res.status(502).json({ error: e.message });
+    errorEnvelope(res, 502, e.message, 'upstream_error');
   }
 });
 
@@ -454,9 +467,9 @@ app.post('/api/suggestions/:id/snooze', (req, res) => {
 app.post('/api/suggestions/:id/refine', async (req, res) => {
   const id = parseInt(req.params.id);
   const { notes } = req.body;
-  if (!notes) return res.status(400).json({ error: 'notes required' });
+  if (!notes) return errorEnvelope(res, 400, 'notes required', 'bad_request');
   const s = db.getSuggestionWithFile(id);
-  if (!s) return res.status(404).json({ error: 'not found' });
+  if (!s) return errorEnvelope(res, 404, 'not found', 'not_found');
   try {
     const result = await ai.reclassify(s, notes);
     db.updateSuggestion(id, {
@@ -469,7 +482,7 @@ app.post('/api/suggestions/:id/refine', async (req, res) => {
     });
     res.json({ ok: true, suggestion: db.getSuggestionWithFile(id) });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    errorEnvelope(res, 500, e.message, 'internal_error');
   }
 });
 
@@ -483,9 +496,9 @@ const SCRIBE_SEED_MAX_CHARS = 8000;
 
 app.post('/api/files/:id/open-in-scribe', async (req, res) => {
   const file = db.getFile(req.params.id);
-  if (!file) return res.status(404).json({ error: 'file not found' });
+  if (!file) return errorEnvelope(res, 404, 'file not found', 'not_found');
   if (!process.env.SCRIBE_URL || !process.env.SCRIBE_API_KEY) {
-    return res.status(503).json({ error: 'scribe integration not configured' });
+    return errorEnvelope(res, 503, 'scribe integration not configured', 'not_configured');
   }
 
   // Prefer the AI-generated summary (if this file has been classified) as
@@ -524,15 +537,34 @@ app.post('/api/files/:id/open-in-scribe', async (req, res) => {
       document_id: docId,
     });
   } catch (e) {
-    res.status(502).json({ error: e.message });
+    errorEnvelope(res, 502, e.message, 'upstream_error');
   }
 });
 
 // ── Semantic search ───────────────────────────────────────────────────────────
 
-app.get('/api/search', async (req, res) => {
+// BK-I-01: 60 req/min per token. `keyGenerator` reads the bearer/x-api-key so
+// the window is per-credential, not per-IP — a single laptop can legitimately
+// run multiple probes, but a rogue token gets throttled.
+const searchRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    const auth = req.headers['authorization'];
+    const bearer = auth?.startsWith('Bearer ') ? auth.slice(7) : null;
+    const key = bearer || req.headers['x-api-key'] || req.ip || 'anon';
+    return String(key);
+  },
+  handler: (_req, res) => errorEnvelope(res, 429, 'too many requests', 'rate_limited'),
+});
+
+app.get('/api/search', searchRateLimit, async (req, res) => {
   const { q, k = 20 } = req.query;
-  if (!q) return res.json({ results: [] });
+  // Always surface the current model version so clients can detect mixed-
+  // generation hits and degrade gracefully (BK-I-03).
+  if (!q) return res.json({ results: [], embedding_model_version: ai.EMBED_MODEL });
   try {
     const embedding = await ai.embed(q);
     const rows = db.semanticSearch(embedding, parseInt(k));
@@ -543,16 +575,22 @@ app.get('/api/search', async (req, res) => {
         seen.set(row.file_id, row);
       }
     }
-    res.json({ results: Array.from(seen.values()) });
+    const results = Array.from(seen.values()).map(r => ({
+      ...r,
+      // Default to the current model when the column was NULL (legacy rows).
+      embedding_model_version: r.embedding_model_version || ai.EMBED_MODEL,
+    }));
+    res.json({ results, embedding_model_version: ai.EMBED_MODEL });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    logger.log('error', 'search_failed', { trace_id: req.trace_id, error: e.message });
+    errorEnvelope(res, 500, e.message, 'internal_error');
   }
 });
 
 // Similar files to a given suggestion (for the sidebar)
 app.get('/api/suggestions/:id/similar', async (req, res) => {
   const s = db.getSuggestionWithFile(parseInt(req.params.id));
-  if (!s) return res.status(404).json({ error: 'not found' });
+  if (!s) return errorEnvelope(res, 404, 'not found', 'not_found');
   if (!s.content) return res.json({ similar: [] });
   try {
     const embedding = await ai.embed(s.content.slice(0, 2000));
@@ -577,7 +615,7 @@ app.get('/api/recommendations', (req, res) => {
     const result = recommendations.pickRecommendations({ limit, cooldownDays });
     res.json(result);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    errorEnvelope(res, 500, e.message, 'internal_error');
   }
 });
 
@@ -585,14 +623,14 @@ app.post('/api/recommendations/:file_id/action', (req, res) => {
   const { file_id } = req.params;
   const action = req.body?.action;
   if (!['opened', 'dismissed'].includes(action)) {
-    return res.status(400).json({ error: "action must be 'opened' or 'dismissed'" });
+    return errorEnvelope(res, 400, "action must be 'opened' or 'dismissed'", 'bad_request');
   }
   try {
     const updated = recommendations.recordAction(file_id, action);
-    if (!updated) return res.status(404).json({ error: 'no recommendation log entry for file' });
+    if (!updated) return errorEnvelope(res, 404, 'no recommendation log entry for file', 'not_found');
     res.json({ ok: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    errorEnvelope(res, 500, e.message, 'internal_error');
   }
 });
 
@@ -623,8 +661,74 @@ app.post('/api/files/reembed-stale', async (req, res) => {
       errors: errors.slice(0, 10),
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    errorEnvelope(res, 500, e.message, 'internal_error');
   }
+});
+
+// ── Archive ingest (from Scribe, etc.) ───────────────────────────────────────
+//
+// Scribe POSTs here on export or on a stage→Review transition so finished
+// writing lands in black's search index. The payload is deliberately small —
+// just what's needed to display a hit and re-embed the body.
+//
+// Body: { kind, doc_id, title, date?, collection?, body_text, url? }
+//   - kind:       caller app ('scribe', 'gloss', etc.). Persisted as source.
+//   - doc_id:     caller's primary key — composed with kind into files.id.
+//   - title:      plain-text document title.
+//   - date:       ISO timestamp (or any Date.parse()-able string).
+//   - collection: free-form group label (shown as drive_path).
+//   - body_text:  the full plaintext to index.
+//   - url:        optional permalink back to the source app.
+//
+// Auth: bearer token (SUITE_API_KEY or Black's own API_KEY). The upsert
+// writes body_text to files.content and sets indexed_at = NULL; the next
+// /api/files/reembed-stale or ingest pass embeds + classifies it like any
+// other Drive file.
+app.post('/api/archive/ingest', requireApiKeyMw, (req, res) => {
+  const b = req.body || {};
+  const kind = typeof b.kind === 'string' ? b.kind.trim() : '';
+  const doc_id = b.doc_id != null ? String(b.doc_id).trim() : '';
+  if (!kind)   return errorEnvelope(res, 400, 'kind required', 'bad_request');
+  if (!doc_id) return errorEnvelope(res, 400, 'doc_id required', 'bad_request');
+  if (typeof b.body_text !== 'string') {
+    return errorEnvelope(res, 400, 'body_text must be a string', 'bad_request');
+  }
+  try {
+    const row = db.upsertArchiveDoc({
+      kind,
+      doc_id,
+      title: typeof b.title === 'string' ? b.title : null,
+      date: typeof b.date === 'string' ? b.date : null,
+      collection: typeof b.collection === 'string' ? b.collection : null,
+      body_text: b.body_text,
+      url: typeof b.url === 'string' ? b.url : null,
+    });
+    logger.log('info', 'archive_ingest', {
+      trace_id: req.trace_id,
+      kind, doc_id, id: row.id,
+      body_chars: b.body_text.length,
+    });
+    res.json({ ok: true, id: row.id, source: row.source, queued_for_embed: true });
+  } catch (e) {
+    logger.log('error', 'archive_ingest_failed', {
+      trace_id: req.trace_id, kind, doc_id, error: e.message,
+    });
+    errorEnvelope(res, 500, e.message, 'internal_error');
+  }
+});
+
+// ── Structured logs (ring-buffer pull endpoint) ─────────────────────────────
+//
+// GET /api/logs/recent?since=<ISO>&level=<min>&limit=<N>  (bearer-gated)
+// Maestro's log-collector hits this hourly. Returns up to the last 1000
+// entries from the 24h ring buffer.
+app.get('/api/logs/recent', requireApiKeyMw, (req, res) => {
+  const entries = logger.recent({
+    since: req.query.since,
+    level: req.query.level,
+    limit: req.query.limit,
+  });
+  res.json({ entries, count: entries.length });
 });
 
 // ── Start ─────────────────────────────────────────────────────────────────────
@@ -636,6 +740,17 @@ if (require.main === module) {
       db.setSyncState('ingest_running', '0');
       console.warn('\x1b[33m[warn] Cleared stale ingest_running flag from previous run\x1b[0m');
     }
+    // BK-P-01: if ingest_state has a row, resume the interrupted run.
+    try {
+      const r = ingest.startupResume();
+      if (r && r.resumed) {
+        logger.log('info', 'ingest_resumed', { phase: r.phase });
+        console.log(`\x1b[36m[ingest] resumed ${r.phase} from previous run\x1b[0m`);
+      }
+    } catch (e) {
+      logger.log('warn', 'ingest_resume_failed', { error: e.message });
+    }
+    logger.log('info', 'server_start', { port: PORT, host: BIND_HOST, version: packageVersion });
     console.log(`\x1b[35m⚫ black hole\x1b[0m running at http://localhost:${PORT}`);
     if (!process.env.GEMINI_API_KEY) console.warn('\x1b[33m[warn] GEMINI_API_KEY not set\x1b[0m');
     if (google.isDisabled()) console.warn(`\x1b[33m[warn] Google Drive disabled: ${google.isDisabled()}\x1b[0m`);

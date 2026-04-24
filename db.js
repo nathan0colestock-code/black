@@ -84,6 +84,18 @@ db.exec(`
     value TEXT
   );
 
+  -- BK-P-01: persist ingest progress so a crash resumes instead of restarting.
+  -- Singleton row (id = 1). Phase is 'crawl' | 'process' | null. cursor is
+  -- opaque JSON the ingest pipeline writes whatever it needs to restart
+  -- (last-seen page token, file offset, etc.).
+  CREATE TABLE IF NOT EXISTS ingest_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    phase TEXT,
+    cursor TEXT,
+    started_at INTEGER,
+    updated_at INTEGER
+  );
+
   CREATE TABLE IF NOT EXISTS recommendation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id TEXT NOT NULL REFERENCES files(id),
@@ -294,8 +306,12 @@ function semanticSearch(queryEmbeddingValues, k = 20) {
   // trailing LIMIT — the optimizer uses k to bound the nearest-neighbor
   // scan itself. ORDER BY / LIMIT alone returns the "A LIMIT or 'k = ?'
   // constraint is required" error.
+  //
+  // BK-I-03: include embedding_model_version so callers can tell when a hit
+  // was produced under an older model (cosine comparability caveats).
   return db.prepare(`
     SELECT v.chunk_id, v.distance, c.content, c.file_id,
+           c.embedding_model AS embedding_model_version,
            f.name, f.drive_path, f.web_view_link, f.mime_type
     FROM vec_chunks v
     JOIN chunks c ON c.id = v.chunk_id
@@ -445,6 +461,75 @@ function getSyncStats() {
   };
 }
 
+// ── Ingest state (BK-P-01) ───────────────────────────────────────────────────
+//
+// Singleton row at id = 1 tracks whatever the ingest pipeline needs to resume
+// after a crash. On startup, loadIngestState() returns the last persisted
+// cursor; the pipeline then seeks forward rather than restarting.
+
+function getIngestState() {
+  const row = db.prepare('SELECT * FROM ingest_state WHERE id = 1').get();
+  if (!row) return null;
+  let cursor = null;
+  if (row.cursor) { try { cursor = JSON.parse(row.cursor); } catch { cursor = row.cursor; } }
+  return { phase: row.phase, cursor, started_at: row.started_at, updated_at: row.updated_at };
+}
+
+function saveIngestState({ phase, cursor }) {
+  const c = cursor == null ? null : JSON.stringify(cursor);
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare(`
+    INSERT INTO ingest_state (id, phase, cursor, started_at, updated_at)
+    VALUES (1, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      phase = excluded.phase,
+      cursor = excluded.cursor,
+      updated_at = excluded.updated_at
+  `).run(phase || null, c, now, now);
+}
+
+function clearIngestState() {
+  db.prepare('DELETE FROM ingest_state WHERE id = 1').run();
+}
+
+// ── Archive ingest (Scribe → Black) ──────────────────────────────────────────
+// Upsert a document from an external source (kind = 'scribe' etc.). We map
+// onto the existing `files` table with a synthetic id `${kind}:${doc_id}` so
+// scribe exports coexist with Drive files without a schema migration. The
+// extracted text is stored verbatim on files.content and the row is marked
+// indexed_at = NULL so the next ingest cycle re-embeds it.
+
+function upsertArchiveDoc({ kind, doc_id, title, date, collection, body_text, url }) {
+  const id = `${kind}:${doc_id}`;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const modifiedAt = date ? Math.floor(Date.parse(date) / 1000) || nowSec : nowSec;
+  // drive_path = collection label so the existing UI can group by "folder".
+  const drivePath = collection ? `/${kind}/${collection}` : `/${kind}`;
+  db.prepare(`
+    INSERT INTO files(id, name, mime_type, modified_at, size, drive_path, web_view_link, content, extract_status, indexed_at)
+    VALUES (?, ?, 'text/plain', ?, ?, ?, ?, ?, 'done', NULL)
+    ON CONFLICT(id) DO UPDATE SET
+      name          = excluded.name,
+      modified_at   = excluded.modified_at,
+      size          = excluded.size,
+      drive_path    = excluded.drive_path,
+      web_view_link = excluded.web_view_link,
+      content       = excluded.content,
+      extract_status= 'done',
+      -- Null indexed_at so the re-embed cycle picks it up again.
+      indexed_at    = NULL
+  `).run(
+    id,
+    title || doc_id,
+    modifiedAt,
+    body_text ? Buffer.byteLength(body_text, 'utf8') : 0,
+    drivePath,
+    url || null,
+    body_text || '',
+  );
+  return { id, source: kind };
+}
+
 // ── Ingest exclusion config ───────────────────────────────────────────────────
 
 function getIngestConfig() {
@@ -468,4 +553,6 @@ module.exports = {
   getSuggestionCounts, updateSuggestion,
   getSyncState, setSyncState, getSyncStats,
   getIngestConfig, setIngestConfig,
+  getIngestState, saveIngestState, clearIngestState,
+  upsertArchiveDoc,
 };
